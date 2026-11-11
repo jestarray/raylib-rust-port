@@ -77,6 +77,7 @@ cargo run --example texture_demo
 - `NO_DL_SDL` disables automatic downloads, `BUILD_SDL_FROM_SOURCE` delegates the build to `sdl3-sys`, and `SDL_NO_LINK` skips linking/provisioning for externally packaged SDL. Disabling linking does not provide a runnable SDL runtime for tests or examples.
 - In the final handoff, state what changed, which checks ran, and any checks that could not be completed. Do not claim runtime or visual validation based only on `cargo check`.
 
-### Test failures observed on Windows (2026-10-28)
+### Windows validation (2026-10-28)
 
-- `cargo test --locked --no-fail-fast` ran all test targets. Two existing tests in `tests/safety_regressions.rs` failed: `malformed_image_does_not_read_past_its_buffer` because `is_image_valid()` accepted its short buffer, and `missing_font_file_returns_invalid_font_without_panicking` because an unloaded GL function was called. Other unit, integration, and documentation tests passed. Account for these baseline failures when evaluating changes, and update these notes when the underlying issues are fixed.
+- The two previously observed safety regressions are fixed: image validity/cropping/upload now validate available mip-chain bytes, and unloading texture ID zero returns before calling GL. `cargo test --locked --no-fail-fast` passes all context-free targets.
+- `tests/texture_arrays.rs` and internal array/batch tests cover validation and batching without a graphics context. `cargo test --locked --test texture_array_gpu -- --ignored` explicitly opts into SDL/OpenGL pixel checks; keep this test ignored in ordinary context-free runs.

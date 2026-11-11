@@ -19,7 +19,7 @@ use log::{info, warn};
 use crate::rcore::LoadFileData;
 use crate::rlgl::{self, rlPopMatrix, rlPushMatrix, rlRotatef, rlTranslatef};
 use crate::rtextures::{self, DrawTexturePro, ImageFromImage};
-use crate::types::{Color, Font, FontType, GlyphInfo, Image, PixelFormat, Rectangle, Texture, Vector2};
+use crate::types::{Color, Font, FontType, GlyphInfo, Image, PixelFormat, Rectangle, Texture, TextureKind, Vector2};
 use swash::FontRef;
 use swash::scale::{ScaleContext, Render, Source, StrikeWith};
 use swash::scale::image::Content;
@@ -79,7 +79,7 @@ pub unsafe fn LoadFontEx(fileName: &str, fontSize: i32, codepoints: Option<&[i32
         baseSize: 0,
         glyphCount: 0,
         glyphPadding: 0,
-        texture: Texture { id: 0, width: 0, height: 0, mipmaps: 0, format: 0 },
+        texture: Texture { kind: TextureKind::Texture2D, id: 0, width: 0, height: 0, mipmaps: 0, format: 0 },
         recs: Vec::new(),
         glyphs: Vec::new(),
     };
@@ -556,6 +556,7 @@ static mut DEFAULT_FONT: Font = Font {
     glyphCount: 0,
     glyphPadding: 0,
     texture: Texture {
+        kind: TextureKind::Texture2D,
         id: 0,
         width: 0,
         height: 0,
@@ -770,7 +771,8 @@ pub fn SetTextLineSpacing(spacing: i32) {
 // Validate the metrics and vector lengths before indexing glyph data.
 // As in the C version, the GPU texture is not checked here.
 pub fn IsFontValid(font: &Font) -> bool {
-    font.baseSize > 0
+    font.texture.kind == TextureKind::Texture2D
+        && font.baseSize > 0
         && font.glyphCount > 0
         && font.recs.len() >= font.glyphCount as usize
         && font.glyphs.len() >= font.glyphCount as usize

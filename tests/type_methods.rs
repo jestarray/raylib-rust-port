@@ -1,5 +1,5 @@
 use raylib::types::{
-    Color, Image, PixelFormat, RaylibTexture2D, Rectangle, Shader, ShaderUniformDataType, Texture,
+    Color, Image, PixelFormat, RaylibTexture2D, Rectangle, Shader, ShaderUniformDataType, Texture, TextureKind,
 };
 
 #[test]
@@ -17,7 +17,7 @@ fn image_and_color_methods_provide_safe_operations() {
 #[test]
 fn resource_query_methods_and_texture_mipmap_count() {
     assert!(!Shader::default().is_shader_valid());
-    let texture = Texture { id: 0, width: 8, height: 8, mipmaps: 3, format: 0 };
+    let texture = Texture { kind: TextureKind::Texture2D, id: 0, width: 8, height: 8, mipmaps: 3, format: 0 };
     assert!(!texture.is_texture_valid());
     assert_eq!(RaylibTexture2D::mipmaps(&texture), 3);
 }

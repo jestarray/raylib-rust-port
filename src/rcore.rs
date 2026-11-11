@@ -548,9 +548,10 @@ pub unsafe fn InitWindow(width: i32, height: i32, title: &str)
 {
     #[cfg(feature = "SUPPORT_MODULE_RSHAPES")]
     {
+    use crate::types::TextureKind;
     // Set default texture and rectangle to be used for shapes drawing
     // NOTE: rlgl default texture is a 1x1 pixel UNCOMPRESSED_R8G8B8A8
-    let mut texture: Texture2D = Texture2D { id: rlGetTextureIdDefault(), width: 1, height: 1, mipmaps: 1, format: PixelFormat::PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 as i32 };
+    let mut texture: Texture2D = Texture2D { kind: TextureKind::Texture2D, id: rlGetTextureIdDefault(), width: 1, height: 1, mipmaps: 1, format: PixelFormat::PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 as i32 };
     SetShapesTexture(texture, Rectangle { x: 0.0, y: 0.0, width: 1.0, height: 1.0 });    // WARNING: Module required: rshapes
     }
 }
@@ -1268,10 +1269,10 @@ pub unsafe fn SetShaderValueMatrix(shader: Shader, locIndex: i32, mat: Matrix)
 // Set shader uniform value for texture
 pub unsafe fn SetShaderValueTexture(shader: Shader, locIndex: i32, texture: Texture2D)
 {
-    if (locIndex > -1)
+    if (locIndex > -1) && crate::rtextures::IsTextureValid(texture)
     {
         rlEnableShader(shader.id);
-        rlSetUniformSampler(locIndex, texture.id);
+        crate::rlgl::rlSetUniformSamplerTarget(locIndex, texture.id, crate::rtextures::TextureTarget(texture));
         //rlDisableShader();
     }
 }

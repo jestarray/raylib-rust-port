@@ -1,6 +1,5 @@
 use glam::{Mat4, Vec2, Vec3, Vec4};
 use image::ColorType;
-use log::warn;
 use std::marker::PhantomData;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -474,6 +473,18 @@ impl Image {
     }
 }
 
+/// The sampled texture target. Compatibility aliases do not constrain this kind.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(C)]
+pub enum TextureKind {
+    #[default]
+    Texture2D,
+    Texture2DArray {
+        slices: u32,
+    },
+}
+
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(C)]
@@ -483,6 +494,7 @@ pub struct Texture {
     pub height: i32,
     pub mipmaps: i32,
     pub format: i32,
+    pub kind: TextureKind,
 }
 pub type Texture2D = Texture;
 pub type TextureCubemap = Texture;
@@ -495,11 +507,19 @@ impl Default for Texture {
             height: 0,
             mipmaps: 1,
             format: 0,
+            kind: TextureKind::Texture2D,
         }
     }
 }
 
 impl Texture {
+    /// Upload matching, uncompressed images as slices of one array texture.
+    /// Requires desktop OpenGL 3.3+ or OpenGL ES3; failure returns an invalid texture.
+    #[must_use]
+    pub fn load_texture_array_from_images(images: &[Image]) -> Self {
+        LoadTextureArrayFromImages(images)
+    }
+
     #[must_use]
     pub fn is_texture_valid(&self) -> bool {
         IsTextureValid(*self)
@@ -515,43 +535,21 @@ impl Texture {
     }
 
     pub fn update_texture(&self, pixels: &[u8]) {
-        let required = GetPixelDataSize(self.width, self.height, self.format);
-        if required <= 0 || pixels.len() < required as usize {
-            warn!(
-                "TEXTURE: Update rejected: pixel buffer is too short or texture format is unsupported"
-            );
-            return;
-        }
         unsafe { UpdateTexture(*self, pixels) }
     }
 
     pub fn update_texture_rec(&self, rec: Rectangle, pixels: &[u8]) {
-        if !rec.x.is_finite()
-            || !rec.y.is_finite()
-            || !rec.width.is_finite()
-            || !rec.height.is_finite()
-            || rec.x < 0.0
-            || rec.y < 0.0
-            || rec.width <= 0.0
-            || rec.height <= 0.0
-            || rec.x.fract() != 0.0
-            || rec.y.fract() != 0.0
-            || rec.width.fract() != 0.0
-            || rec.height.fract() != 0.0
-            || rec.x + rec.width > self.width as f32
-            || rec.y + rec.height > self.height as f32
-        {
-            warn!("TEXTURE: Update rejected: rectangle is outside texture bounds");
-            return;
-        }
-        let required = GetPixelDataSize(rec.width as i32, rec.height as i32, self.format);
-        if required <= 0 || pixels.len() < required as usize {
-            warn!(
-                "TEXTURE: Update rejected: pixel buffer is too short or texture format is unsupported"
-            );
-            return;
-        }
         unsafe { UpdateTextureRec(*self, rec, pixels) }
+    }
+
+    /// Update all pixels in one array slice; pixels must match this texture's format.
+    pub fn update_texture_layer(&self, layer: i32, pixels: &[u8]) {
+        unsafe { UpdateTextureLayer(*self, layer, pixels) }
+    }
+
+    /// Update an integral, in-bounds rectangle in one array slice.
+    pub fn update_texture_layer_rec(&self, layer: i32, rec: Rectangle, pixels: &[u8]) {
+        unsafe { UpdateTextureLayerRec(*self, layer, rec, pixels) }
     }
 
     pub fn gen_texture_mipmaps(&mut self) {

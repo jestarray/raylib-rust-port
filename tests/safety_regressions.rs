@@ -1,6 +1,6 @@
 use raylib::core;
 use raylib::text;
-use raylib::types::{Color, Image, PixelFormat, Rectangle, Texture};
+use raylib::types::{Color, Image, PixelFormat, Rectangle, Texture, TextureKind};
 
 #[test]
 fn generated_image_has_exactly_four_bytes_per_pixel() {
@@ -25,7 +25,7 @@ fn malformed_image_does_not_read_past_its_buffer() {
 
 #[test]
 fn short_texture_updates_return_without_calling_gl() {
-    let texture = Texture {
+    let texture = Texture { kind: TextureKind::Texture2D,
         id: 1,
         width: 2,
         height: 2,

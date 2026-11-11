@@ -28,7 +28,8 @@ use crate::{
     text::{draw_fps, draw_text, draw_text_codepoint, draw_text_ex, draw_text_pro},
     textures::{
         draw_texture, draw_texture_ex, draw_texture_n_patch, draw_texture_pro, draw_texture_rec,
-        draw_texture_v,
+        draw_texture_v, draw_texture_array, draw_texture_array_v, draw_texture_array_ex,
+        draw_texture_array_rec, draw_texture_array_pro, draw_texture_array_n_patch,
     },
     types::{
         BlendMode, Camera2D, Color, ConfigFlags::*, Font, NPatchInfo, Rectangle, RenderTexture2D,
@@ -500,6 +501,21 @@ pub trait RaylibDraw {
 
     #[inline]
     fn draw_texture_n_patch(&mut self, texture: &Texture, n_patch_info: NPatchInfo, dest: Rectangle, origin: Vector2, rotation: f32, tint: Color) { draw_texture_n_patch(texture, n_patch_info, dest, origin, rotation, tint); }
+
+    /// Draw a slice of an array texture. The layer is zero-based.
+    #[inline]
+    fn draw_texture_array(&mut self, texture: &Texture, layer: i32, pos_x: i32, pos_y: i32, tint: Color) { draw_texture_array(texture, layer, pos_x, pos_y, tint); }
+    #[inline]
+    fn draw_texture_array_v(&mut self, texture: &Texture, layer: i32, pos: Vector2, tint: Color) { draw_texture_array_v(texture, layer, pos, tint); }
+    #[inline]
+    fn draw_texture_array_ex(&mut self, texture: &Texture, layer: i32, position: Vector2, rotation: f32, scale: f32, tint: Color) { draw_texture_array_ex(texture, layer, position, rotation, scale, tint); }
+    #[inline]
+    fn draw_texture_array_rec(&mut self, texture: &Texture, layer: i32, source: impl Into<Rectangle>, position: Vector2, tint: Color) { draw_texture_array_rec(texture, layer, source.into(), position, tint); }
+    #[inline]
+    fn draw_texture_array_pro(&mut self, texture: &Texture, layer: i32, source: impl Into<Rectangle>, dest: impl Into<Rectangle>, origin: Vector2, rotation: f32, tint: Color) { draw_texture_array_pro(texture, layer, source.into(), dest.into(), origin, rotation, tint); }
+    #[inline]
+    fn draw_texture_array_n_patch(&mut self, texture: &Texture, layer: i32, info: NPatchInfo, dest: Rectangle, origin: Vector2, rotation: f32, tint: Color) { draw_texture_array_n_patch(texture, layer, info, dest, origin, rotation, tint); }
+
 
     #[inline]
     fn draw_fps(&mut self, pos_x: i32, pos_y: i32) { draw_fps(pos_x, pos_y); }

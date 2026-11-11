@@ -19,10 +19,10 @@ use crate::rcore::LoadFileData;
 use crate::rlgl::{rlFramebufferAttachTextureType::*, rlNormal3f};
 use crate::rlgl::rlFramebufferAttachType::*;
 use crate::rlgl::{rlReadScreenPixels, rlUnloadFramebuffer};
-use crate::rlgl::{RL_QUADS, RL_TEXTURE_FILTER_ANISOTROPIC, RL_TEXTURE_FILTER_LINEAR, RL_TEXTURE_FILTER_LINEAR_MIP_NEAREST, RL_TEXTURE_FILTER_MIP_LINEAR, RL_TEXTURE_FILTER_MIP_NEAREST, RL_TEXTURE_FILTER_NEAREST, RL_TEXTURE_MAG_FILTER, RL_TEXTURE_MIN_FILTER, RL_TEXTURE_WRAP_CLAMP, RL_TEXTURE_WRAP_MIRROR_CLAMP, RL_TEXTURE_WRAP_MIRROR_REPEAT, RL_TEXTURE_WRAP_REPEAT, RL_TEXTURE_WRAP_S, RL_TEXTURE_WRAP_T, rlBegin, rlColor4ub, rlDisableFramebuffer, rlEnableFramebuffer, rlEnd, rlFramebufferAttach, rlFramebufferComplete, rlGenTextureMipmaps, rlLoadFramebuffer, rlLoadTexture, rlLoadTextureDepth, rlPopMatrix, rlPushMatrix, rlReadTexturePixels, rlRotatef, rlSetTexture, rlTexCoord2f, rlTextureParameters, rlTranslatef, rlUnloadTexture, rlUpdateTexture, rlVertex2f};
-use crate::types::{RenderTexture2D, TextureFilter, TextureWrap};
+use crate::rlgl::{RL_QUADS, RL_TEXTURE_FILTER_ANISOTROPIC, RL_TEXTURE_FILTER_LINEAR, RL_TEXTURE_FILTER_LINEAR_MIP_NEAREST, RL_TEXTURE_FILTER_MIP_LINEAR, RL_TEXTURE_FILTER_MIP_NEAREST, RL_TEXTURE_FILTER_NEAREST, RL_TEXTURE_MAG_FILTER, RL_TEXTURE_MIN_FILTER, RL_TEXTURE_WRAP_CLAMP, RL_TEXTURE_WRAP_MIRROR_CLAMP, RL_TEXTURE_WRAP_MIRROR_REPEAT, RL_TEXTURE_WRAP_REPEAT, RL_TEXTURE_WRAP_S, RL_TEXTURE_WRAP_T, rlBegin, rlColor4ub, rlDisableFramebuffer, rlEnableFramebuffer, rlEnd, rlFramebufferAttach, rlFramebufferComplete, rlLoadFramebuffer, rlLoadTexture, rlLoadTextureDepth, rlPopMatrix, rlPushMatrix, rlReadTexturePixels, rlRotatef, rlSetTexture, rlTranslatef, rlUnloadTexture, rlUpdateTexture, rlVertex2f};
+use crate::types::{RenderTexture2D, TextureFilter, TextureWrap, TextureKind};
+use crate::rlgl::{self, rlSetTextureArray, rlTexCoord3f};
 use crate::types::{Color, Image, NPatchInfo, NPatchLayout, PixelFormat, Rectangle, Texture, Texture2D, Vector2};
-use std::ffi::c_void;
 use std::path::Path;
 use image::ImageReader;
 use log::{info, warn};
@@ -96,28 +96,29 @@ pub unsafe fn ImageFromImage(image: &Image, rec: Rectangle) -> Image
     let mut result = Image::default();
 
     // Security check to avoid program crash
-    if (image.is_data_null() || (image.width == 0) || (image.height == 0)) { return result; }
+    if !IsImageValid(image) { return result; }
 
     if (image.format < PIXELFORMAT_COMPRESSED_DXT1_RGB as i32)
     {
         // Basic rectangle validation: size smaller than image size
         if ((rec.x >= 0.0) && (rec.y >= 0.0) && (rec.width > 0.0) && (rec.height > 0.0) &&
-            ((rec.x as i32 + rec.width as i32) <= image.width) &&
-            ((rec.y as i32 + rec.height as i32) <= image.height))
+            [rec.x, rec.y, rec.width, rec.height].iter().all(|v| v.is_finite() && v.fract() == 0.0) &&
+            (rec.x as f64 + rec.width as f64 <= image.width as f64) &&
+            (rec.y as f64 + rec.height as f64 <= image.height as f64))
         {
             let bytesPerPixel = GetPixelDataSize(1, 1, image.format) as usize;
 
             result.width = rec.width as i32;
             result.height = rec.height as i32;
-            result.data = vec![0; (rec.width *rec.height *bytesPerPixel as f32) as usize];
+            result.data = vec![0; rlgl::texture_level_size(result.width, result.height, image.format).unwrap()];
             result.format = image.format;
             result.mipmaps = 1;
 
             for y in 0..rec.height as i32
             {
                 unsafe {
-                    let src = &image.data[((y + rec.y as i32)*image.width + rec.x as i32) as usize*bytesPerPixel];
-                    let res = &mut result.data[(y*rec.width as i32) as usize*bytesPerPixel];
+                    let src = &image.data[((y as usize + rec.y as usize)*image.width as usize + rec.x as usize)*bytesPerPixel];
+                    let res = &mut result.data[y as usize*rec.width as usize*bytesPerPixel];
                     std::ptr::copy_nonoverlapping(
                         src,
                         res,
@@ -137,7 +138,7 @@ pub unsafe fn ImageFromImage(image: &Image, rec: Rectangle) -> Image
 ///
 #[allow(clippy::chunks_exact_to_as_chunks)]
 pub fn LoadImageColors(image: &Image) -> Vec<Color> {
-    if image.is_data_null() || image.width <= 0 || image.height <= 0 {
+    if !IsImageValid(image) {
         return Vec::new();
     }
 
@@ -296,16 +297,8 @@ pub unsafe fn LoadImageFromScreen() -> Image
 // Check if an image is ready
 pub fn IsImageValid(image: &Image) -> bool
 {
-    let mut result = false;
-
-    result =
-        ((!image.is_data_null()) &&     // Validate pixel data available
-        (image.width > 0) &&        // Validate image width
-        (image.height > 0) &&       // Validate image height
-        (image.format > 0) &&       // Validate image format
-        (image.mipmaps > 0)); // Validate image mipmaps (at least 1 for basic mipmap level)
-
-    return result;
+    rlgl::texture_mip_chain_size(image.width, image.height, image.format, image.mipmaps)
+        .is_some_and(|required| image.data.len() >= required)
 }
 
 pub fn UnloadImage(image: &mut Image) {
@@ -371,11 +364,11 @@ pub fn LoadTexture(file_name: &str) -> Texture {
 }
 
 pub fn LoadTextureFromImage(image: &Image) -> Texture {
-    if image.is_data_null() || image.width <= 0 || image.height <= 0 {
+    if !IsImageValid(image) {
         warn!("IMAGE: Data is not valid to load texture");
         let width = if image.width > 0 { image.width } else { unsafe { MISSING_TEXTURE.width } };
         let height = if image.height > 0 { image.height } else { unsafe { MISSING_TEXTURE.height } };
-        return unsafe { Texture { id: MISSING_TEXTURE.id, width, height, mipmaps: 1, format: 0 } };
+        return unsafe { Texture { kind: TextureKind::Texture2D, id: MISSING_TEXTURE.id, width, height, mipmaps: 1, format: 7 } };
     }
     unsafe {
         let id = rlLoadTexture(
@@ -387,6 +380,7 @@ pub fn LoadTextureFromImage(image: &Image) -> Texture {
         );
 
         Texture {
+            kind: TextureKind::Texture2D,
             id,
             width: image.width,
             height: image.height,
@@ -409,7 +403,10 @@ pub fn IsRenderTextureValid(target: RenderTexture2D) -> bool
     let mut result = false;
 
     if ((target.id > 0) &&                  // Validate OpenGL id (loaded on GPU)
-        IsTextureValid(target.depth) &&     // Validate FBO depth texture/renderbuffer attachment
+        (target.depth.id > 0 && target.depth.width > 0 && target.depth.height > 0 &&
+            target.depth.format > 0 && target.depth.mipmaps > 0 &&
+            target.depth.kind == TextureKind::Texture2D) && // Explicit depth renderbuffer metadata
+        target.texture.kind == TextureKind::Texture2D &&
         IsTextureValid(target.texture)) { result = true; } // Validate FBO texture attachment
 
     return result;
@@ -437,32 +434,49 @@ pub unsafe fn UnloadRenderTexture(target: RenderTexture2D)
 // NOTE 2: pixels data must contain at least as many pixels as texture
 pub unsafe fn UpdateTexture(texture: Texture2D, pixels: &[u8])
 {
-    rlUpdateTexture(
-        texture.id,
-        0,
-        0,
-        texture.width,
-        texture.height,
-        texture.format,
-        pixels.as_ptr() as *const c_void,
-    );
+    UpdateTextureRec(texture, Rectangle::new(0.0, 0.0, texture.width as f32, texture.height as f32), pixels);
 }
 
-// Update GPU texture rectangle with new data
-// NOTE 1: pixels data must match texture.format
-// NOTE 2: pixels data must contain as many pixels as rec contains
-// NOTE 3: rec must fit completely within texture's width and height
+// Validate at the implementation boundary shared by every safe update method.
+fn TextureUpdateValid(texture: Texture, layer: Option<i32>, rec: Rectangle, pixels: &[u8]) -> bool
+{
+    if !TextureDrawValid(&texture, layer) || texture.format >= PIXELFORMAT_COMPRESSED_DXT1_RGB as i32 {
+        return false;
+    }
+    let coords = [rec.x, rec.y, rec.width, rec.height];
+    if coords.iter().any(|v| !v.is_finite() || v.fract() != 0.0)
+        || rec.x < 0.0 || rec.y < 0.0 || rec.width <= 0.0 || rec.height <= 0.0
+        || rec.x as f64 + rec.width as f64 > texture.width as f64
+        || rec.y as f64 + rec.height as f64 > texture.height as f64 {
+        return false;
+    }
+    rlgl::texture_mip_chain_size(rec.width as i32, rec.height as i32, texture.format, 1)
+        .is_some_and(|required| pixels.len() >= required)
+}
+
 pub unsafe fn UpdateTextureRec(texture: Texture2D, rec: Rectangle, pixels: &[u8])
 {
-    rlUpdateTexture(
-        texture.id,
-        rec.x as i32,
-        rec.y as i32,
-        rec.width as i32,
-        rec.height as i32,
-        texture.format,
-        pixels.as_ptr() as *const c_void,
-    );
+    if !TextureUpdateValid(texture, None, rec, pixels) {
+        warn!("TEXTURE: Invalid 2D texture update");
+        return;
+    }
+    rlUpdateTexture(texture.id, rec.x as i32, rec.y as i32, rec.width as i32, rec.height as i32,
+        texture.format, pixels.as_ptr().cast());
+}
+
+pub unsafe fn UpdateTextureLayer(texture: Texture, layer: i32, pixels: &[u8])
+{
+    UpdateTextureLayerRec(texture, layer, Rectangle::new(0.0, 0.0, texture.width as f32, texture.height as f32), pixels);
+}
+
+pub unsafe fn UpdateTextureLayerRec(texture: Texture, layer: i32, rec: Rectangle, pixels: &[u8])
+{
+    if !TextureUpdateValid(texture, Some(layer), rec, pixels) {
+        warn!("TEXTURE: Invalid array texture update");
+        return;
+    }
+    rlgl::rlUpdateTextureArray(texture.id, layer, rec.x as i32, rec.y as i32, rec.width as i32,
+        rec.height as i32, texture.format, pixels.as_ptr().cast());
 }
 
 //------------------------------------------------------------------------------------
@@ -471,10 +485,11 @@ pub unsafe fn UpdateTextureRec(texture: Texture2D, rec: Rectangle, pixels: &[u8]
 // Generate GPU mipmaps for a texture
 pub unsafe fn GenTextureMipmaps(texture: &mut Texture2D)
 {
+    if !IsTextureValid(*texture) { return; }
     // NOTE: NPOT textures support check inside function
     // On WebGL (OpenGL ES 2.0) NPOT textures support is limited
-    rlGenTextureMipmaps(
-        texture.id,
+    rlgl::rlGenTextureMipmapsTarget(
+        TextureTarget(*texture), texture.id,
         texture.width,
         texture.height,
         texture.format,
@@ -485,21 +500,22 @@ pub unsafe fn GenTextureMipmaps(texture: &mut Texture2D)
 // Set texture scaling filter mode
 pub unsafe fn SetTextureFilter(texture: Texture2D, filter: i32)
 {
+    if !IsTextureValid(texture) { return; }
     if filter == TextureFilter::TEXTURE_FILTER_POINT as i32
     {
         if texture.mipmaps > 1
         {
             // RL_TEXTURE_FILTER_MIP_NEAREST - tex filter: POINT, mipmaps filter: POINT (sharp switching between mipmaps)
-            rlTextureParameters(texture.id, RL_TEXTURE_MIN_FILTER as i32, RL_TEXTURE_FILTER_MIP_NEAREST as i32);
+            rlgl::rlTextureParametersTarget(TextureTarget(texture), texture.id, RL_TEXTURE_MIN_FILTER as i32, RL_TEXTURE_FILTER_MIP_NEAREST as i32);
 
             // RL_TEXTURE_FILTER_NEAREST - tex filter: POINT (no filter), no mipmaps
-            rlTextureParameters(texture.id, RL_TEXTURE_MAG_FILTER as i32, RL_TEXTURE_FILTER_NEAREST as i32);
+            rlgl::rlTextureParametersTarget(TextureTarget(texture), texture.id, RL_TEXTURE_MAG_FILTER as i32, RL_TEXTURE_FILTER_NEAREST as i32);
         }
         else
         {
             // RL_TEXTURE_FILTER_NEAREST - tex filter: POINT (no filter), no mipmaps
-            rlTextureParameters(texture.id, RL_TEXTURE_MIN_FILTER as i32, RL_TEXTURE_FILTER_NEAREST as i32);
-            rlTextureParameters(texture.id, RL_TEXTURE_MAG_FILTER as i32, RL_TEXTURE_FILTER_NEAREST as i32);
+            rlgl::rlTextureParametersTarget(TextureTarget(texture), texture.id, RL_TEXTURE_MIN_FILTER as i32, RL_TEXTURE_FILTER_NEAREST as i32);
+            rlgl::rlTextureParametersTarget(TextureTarget(texture), texture.id, RL_TEXTURE_MAG_FILTER as i32, RL_TEXTURE_FILTER_NEAREST as i32);
         }
     }
     else if filter == TextureFilter::TEXTURE_FILTER_BILINEAR as i32
@@ -508,16 +524,16 @@ pub unsafe fn SetTextureFilter(texture: Texture2D, filter: i32)
         {
             // RL_TEXTURE_FILTER_LINEAR_MIP_NEAREST - tex filter: BILINEAR, mipmaps filter: POINT (sharp switching between mipmaps)
             // Alternative: RL_TEXTURE_FILTER_NEAREST_MIP_LINEAR - tex filter: POINT, mipmaps filter: BILINEAR (smooth transition between mipmaps)
-            rlTextureParameters(texture.id, RL_TEXTURE_MIN_FILTER as i32, RL_TEXTURE_FILTER_LINEAR_MIP_NEAREST as i32);
+            rlgl::rlTextureParametersTarget(TextureTarget(texture), texture.id, RL_TEXTURE_MIN_FILTER as i32, RL_TEXTURE_FILTER_LINEAR_MIP_NEAREST as i32);
 
             // RL_TEXTURE_FILTER_LINEAR - tex filter: BILINEAR, no mipmaps
-            rlTextureParameters(texture.id, RL_TEXTURE_MAG_FILTER as i32, RL_TEXTURE_FILTER_LINEAR as i32);
+            rlgl::rlTextureParametersTarget(TextureTarget(texture), texture.id, RL_TEXTURE_MAG_FILTER as i32, RL_TEXTURE_FILTER_LINEAR as i32);
         }
         else
         {
             // RL_TEXTURE_FILTER_LINEAR - tex filter: BILINEAR, no mipmaps
-            rlTextureParameters(texture.id, RL_TEXTURE_MIN_FILTER as i32, RL_TEXTURE_FILTER_LINEAR as i32);
-            rlTextureParameters(texture.id, RL_TEXTURE_MAG_FILTER as i32, RL_TEXTURE_FILTER_LINEAR as i32);
+            rlgl::rlTextureParametersTarget(TextureTarget(texture), texture.id, RL_TEXTURE_MIN_FILTER as i32, RL_TEXTURE_FILTER_LINEAR as i32);
+            rlgl::rlTextureParametersTarget(TextureTarget(texture), texture.id, RL_TEXTURE_MAG_FILTER as i32, RL_TEXTURE_FILTER_LINEAR as i32);
         }
     }
     else if filter == TextureFilter::TEXTURE_FILTER_TRILINEAR as i32
@@ -525,10 +541,10 @@ pub unsafe fn SetTextureFilter(texture: Texture2D, filter: i32)
         if texture.mipmaps > 1
         {
             // RL_TEXTURE_FILTER_MIP_LINEAR - tex filter: BILINEAR, mipmaps filter: BILINEAR (smooth transition between mipmaps)
-            rlTextureParameters(texture.id, RL_TEXTURE_MIN_FILTER as i32, RL_TEXTURE_FILTER_MIP_LINEAR as i32);
+            rlgl::rlTextureParametersTarget(TextureTarget(texture), texture.id, RL_TEXTURE_MIN_FILTER as i32, RL_TEXTURE_FILTER_MIP_LINEAR as i32);
 
             // RL_TEXTURE_FILTER_LINEAR - tex filter: BILINEAR, no mipmaps
-            rlTextureParameters(texture.id, RL_TEXTURE_MAG_FILTER as i32, RL_TEXTURE_FILTER_LINEAR as i32);
+            rlgl::rlTextureParametersTarget(TextureTarget(texture), texture.id, RL_TEXTURE_MAG_FILTER as i32, RL_TEXTURE_FILTER_LINEAR as i32);
         }
         else
         {
@@ -538,46 +554,47 @@ pub unsafe fn SetTextureFilter(texture: Texture2D, filter: i32)
             );
 
             // RL_TEXTURE_FILTER_LINEAR - tex filter: BILINEAR, no mipmaps
-            rlTextureParameters(texture.id, RL_TEXTURE_MIN_FILTER as i32, RL_TEXTURE_FILTER_LINEAR as i32);
-            rlTextureParameters(texture.id, RL_TEXTURE_MAG_FILTER as i32, RL_TEXTURE_FILTER_LINEAR as i32);
+            rlgl::rlTextureParametersTarget(TextureTarget(texture), texture.id, RL_TEXTURE_MIN_FILTER as i32, RL_TEXTURE_FILTER_LINEAR as i32);
+            rlgl::rlTextureParametersTarget(TextureTarget(texture), texture.id, RL_TEXTURE_MAG_FILTER as i32, RL_TEXTURE_FILTER_LINEAR as i32);
         }
     }
     else if filter == TextureFilter::TEXTURE_FILTER_ANISOTROPIC_4X as i32
     {
-        rlTextureParameters(texture.id, RL_TEXTURE_FILTER_ANISOTROPIC as i32, 4);
+        rlgl::rlTextureParametersTarget(TextureTarget(texture), texture.id, RL_TEXTURE_FILTER_ANISOTROPIC as i32, 4);
     }
     else if filter == TextureFilter::TEXTURE_FILTER_ANISOTROPIC_8X as i32
     {
-        rlTextureParameters(texture.id, RL_TEXTURE_FILTER_ANISOTROPIC as i32, 8);
+        rlgl::rlTextureParametersTarget(TextureTarget(texture), texture.id, RL_TEXTURE_FILTER_ANISOTROPIC as i32, 8);
     }
     else if filter == TextureFilter::TEXTURE_FILTER_ANISOTROPIC_16X as i32
     {
-        rlTextureParameters(texture.id, RL_TEXTURE_FILTER_ANISOTROPIC as i32, 16);
+        rlgl::rlTextureParametersTarget(TextureTarget(texture), texture.id, RL_TEXTURE_FILTER_ANISOTROPIC as i32, 16);
     }
     // default: break;
 }
 pub unsafe fn SetTextureWrap(texture: Texture2D, wrap: i32)
 {
+    if !IsTextureValid(texture) { return; }
     if wrap == TextureWrap::TEXTURE_WRAP_REPEAT as i32
     {
         // NOTE: It only works if NPOT textures are supported, i.e. OpenGL ES 2.0 could not support it
-        rlTextureParameters(texture.id, RL_TEXTURE_WRAP_S as i32, RL_TEXTURE_WRAP_REPEAT as i32);
-        rlTextureParameters(texture.id, RL_TEXTURE_WRAP_T as i32, RL_TEXTURE_WRAP_REPEAT as i32);
+        rlgl::rlTextureParametersTarget(TextureTarget(texture), texture.id, RL_TEXTURE_WRAP_S as i32, RL_TEXTURE_WRAP_REPEAT as i32);
+        rlgl::rlTextureParametersTarget(TextureTarget(texture), texture.id, RL_TEXTURE_WRAP_T as i32, RL_TEXTURE_WRAP_REPEAT as i32);
     }
     else if wrap == TextureWrap::TEXTURE_WRAP_CLAMP as i32
     {
-        rlTextureParameters(texture.id, RL_TEXTURE_WRAP_S as i32, RL_TEXTURE_WRAP_CLAMP as i32);
-        rlTextureParameters(texture.id, RL_TEXTURE_WRAP_T as i32, RL_TEXTURE_WRAP_CLAMP as i32);
+        rlgl::rlTextureParametersTarget(TextureTarget(texture), texture.id, RL_TEXTURE_WRAP_S as i32, RL_TEXTURE_WRAP_CLAMP as i32);
+        rlgl::rlTextureParametersTarget(TextureTarget(texture), texture.id, RL_TEXTURE_WRAP_T as i32, RL_TEXTURE_WRAP_CLAMP as i32);
     }
     else if wrap == TextureWrap::TEXTURE_WRAP_MIRROR_REPEAT as i32
     {
-        rlTextureParameters(texture.id, RL_TEXTURE_WRAP_S as i32, RL_TEXTURE_WRAP_MIRROR_REPEAT as i32);
-        rlTextureParameters(texture.id, RL_TEXTURE_WRAP_T as i32, RL_TEXTURE_WRAP_MIRROR_REPEAT as i32);
+        rlgl::rlTextureParametersTarget(TextureTarget(texture), texture.id, RL_TEXTURE_WRAP_S as i32, RL_TEXTURE_WRAP_MIRROR_REPEAT as i32);
+        rlgl::rlTextureParametersTarget(TextureTarget(texture), texture.id, RL_TEXTURE_WRAP_T as i32, RL_TEXTURE_WRAP_MIRROR_REPEAT as i32);
     }
     else if wrap == TextureWrap::TEXTURE_WRAP_MIRROR_CLAMP as i32
     {
-        rlTextureParameters(texture.id, RL_TEXTURE_WRAP_S as i32, RL_TEXTURE_WRAP_MIRROR_CLAMP as i32);
-        rlTextureParameters(texture.id, RL_TEXTURE_WRAP_T as i32, RL_TEXTURE_WRAP_MIRROR_CLAMP as i32);
+        rlgl::rlTextureParametersTarget(TextureTarget(texture), texture.id, RL_TEXTURE_WRAP_S as i32, RL_TEXTURE_WRAP_MIRROR_CLAMP as i32);
+        rlgl::rlTextureParametersTarget(TextureTarget(texture), texture.id, RL_TEXTURE_WRAP_T as i32, RL_TEXTURE_WRAP_MIRROR_CLAMP as i32);
     }
     // default: break;
 }
@@ -585,6 +602,8 @@ pub unsafe fn SetTextureWrap(texture: Texture2D, wrap: i32)
 pub unsafe fn LoadImageFromTexture(texture: Texture2D) -> Image
 {
     let mut image = Image::default();
+    if !TextureDrawValid(&texture, None)
+        || rlgl::texture_level_size(texture.width, texture.height, texture.format).is_none_or(|size| size > i32::MAX as usize) { return image; }
 
     if texture.format < (PIXELFORMAT_COMPRESSED_DXT1_RGB as i32)
     {
@@ -668,18 +687,61 @@ pub unsafe fn LoadRenderTextureEx(width: i32, height: i32, format: i32) -> Rende
 #[allow(non_snake_case)]
 pub fn IsTextureValid(texture: Texture2D) -> bool
 {
-    let mut result: bool = false;
+    texture.id > 0
+        && rlgl::texture_mip_chain_size(texture.width, texture.height, texture.format, texture.mipmaps).is_some()
+        && match texture.kind {
+            TextureKind::Texture2D => true,
+            TextureKind::Texture2DArray { slices } => slices > 0 && slices <= i32::MAX as u32
+                && texture.format < PIXELFORMAT_COMPRESSED_DXT1_RGB as i32
+                && rlgl::rlIsTextureArraySupported()
+                && rlgl::texture_mip_chain_size(texture.width, texture.height, texture.format, texture.mipmaps)
+                    .and_then(|size| size.checked_mul(slices as usize)).is_some_and(|size| size <= isize::MAX as usize),
+        }
+}
 
-    if (texture.id > 0) &&          // Validate OpenGL id (texture uploaded to GPU)
-       (texture.width > 0) &&       // Validate texture width
-       (texture.height > 0) &&      // Validate texture height
-       (texture.format > 0) &&      // Validate texture pixel format
-       (texture.mipmaps > 0)        // Validate texture mipmaps (at least 1 for basic mipmap level)
-    {
-        result = true;
+pub(crate) fn TextureTarget(texture: Texture) -> u32
+{
+    match texture.kind {
+        TextureKind::Texture2D => gl::TEXTURE_2D,
+        TextureKind::Texture2DArray { .. } => gl::TEXTURE_2D_ARRAY,
     }
+}
 
-    return result;
+fn TextureDrawValid(texture: &Texture, layer: Option<i32>) -> bool
+{
+    IsTextureValid(*texture) && match (texture.kind, layer) {
+        (TextureKind::Texture2D, None) => true,
+        (TextureKind::Texture2DArray { slices }, Some(layer)) => layer >= 0 && (layer as u32) < slices,
+        _ => false,
+    }
+}
+
+pub fn LoadTextureArrayFromImages(images: &[Image]) -> Texture
+{
+    let Some(first) = images.first() else {
+        warn!("TEXTURE: An array requires at least one image");
+        return Texture::default();
+    };
+    if !TextureArrayImagesValid(images) {
+        warn!("TEXTURE: Array images must have matching dimensions, formats and complete mip chains");
+        return Texture::default();
+    }
+    let layers: Vec<&[u8]> = images.iter().map(|image| image.data.as_slice()).collect();
+    let id = unsafe { rlgl::rlLoadTextureArray(&layers, first.width, first.height, first.format, first.mipmaps) };
+    if id == 0 { return Texture::default(); }
+    Texture { id, width: first.width, height: first.height, mipmaps: first.mipmaps,
+        format: first.format, kind: TextureKind::Texture2DArray { slices: images.len() as u32 } }
+}
+
+fn TextureArrayImagesValid(images: &[Image]) -> bool
+{
+    let Some(first) = images.first() else { return false; };
+    images.len() <= i32::MAX as usize
+        && first.format < PIXELFORMAT_COMPRESSED_DXT1_RGB as i32
+        && images.iter().all(|image| image.width == first.width && image.height == first.height
+            && image.format == first.format && image.mipmaps == first.mipmaps && IsImageValid(image))
+        && rlgl::texture_mip_chain_size(first.width, first.height, first.format, first.mipmaps)
+            .and_then(|size| size.checked_mul(images.len())).is_some_and(|size| size <= isize::MAX as usize)
 }
 
 // Draw a texture
@@ -722,6 +784,13 @@ pub fn DrawTexturePro(
     rotation: f32,
     tint: Color,
 ) {
+    DrawTextureProLayer(texture, None, source, dest, origin, rotation, tint);
+}
+
+fn DrawTextureProLayer(texture: &Texture, layer: Option<i32>, source: Rectangle, dest: Rectangle,
+    origin: Vector2, rotation: f32, tint: Color)
+{
+    if !TextureDrawValid(texture, layer) { return; }
     if texture.id == 0 {
         return;
     }
@@ -775,33 +844,33 @@ pub fn DrawTexturePro(
     }
 
     unsafe {
-        rlSetTexture(texture.id);
+        if layer.is_some() { rlSetTextureArray(texture.id); } else { rlSetTexture(texture.id); }
         rlBegin(RL_QUADS);
         rlColor4ub(tint.r, tint.g, tint.b, tint.a);
 
         // Bottom-left corner
-        rlTexCoord2f(
+        TextureTexCoord(layer,
             if flip_x { (src.x + src.width) / width } else { src.x / width },
             if flip_y { src.y / height } else { (src.y + src.height) / height },
         );
         rlVertex2f(bottom_left.x, bottom_left.y);
 
         // Bottom-right corner
-        rlTexCoord2f(
+        TextureTexCoord(layer,
             if flip_x { src.x / width } else { (src.x + src.width) / width },
             if flip_y { src.y / height } else { (src.y + src.height) / height },
         );
         rlVertex2f(bottom_right.x, bottom_right.y);
 
         // Top-right corner
-        rlTexCoord2f(
+        TextureTexCoord(layer,
             if flip_x { src.x / width } else { (src.x + src.width) / width },
             if flip_y { (src.y + src.height) / height } else { src.y / height },
         );
         rlVertex2f(top_right.x, top_right.y);
 
         // Top-left corner
-        rlTexCoord2f(
+        TextureTexCoord(layer,
             if flip_x { (src.x + src.width) / width } else { src.x / width },
             if flip_y { (src.y + src.height) / height } else { src.y / height },
         );
@@ -820,6 +889,13 @@ pub unsafe fn DrawTextureNPatch(
     rotation: f32,
     tint: Color,
 ) {
+    DrawTextureNPatchLayer(texture, None, n_patch_info, dest, origin, rotation, tint);
+}
+
+unsafe fn DrawTextureNPatchLayer(texture: &Texture, layer: Option<i32>, n_patch_info: NPatchInfo,
+    dest: Rectangle, origin: Vector2, rotation: f32, tint: Color)
+{
+    if !TextureDrawValid(texture, layer) { return; }
     if texture.id > 0 {
         let width = texture.width as f32;
         let height = texture.height as f32;
@@ -880,7 +956,7 @@ pub unsafe fn DrawTextureNPatch(
         );
         let coord_d = Vector2::new((source.x + source.width) / width, (source.y + source.height) / height);
 
-        rlSetTexture(texture.id);
+        if layer.is_some() { rlSetTextureArray(texture.id); } else { rlSetTexture(texture.id); }
         rlPushMatrix();
         rlTranslatef(dest.x, dest.y, 0.0);
         rlRotatef(rotation, 0.0, 0.0, 1.0);
@@ -892,106 +968,106 @@ pub unsafe fn DrawTextureNPatch(
 
         if n_patch_info.layout == NPatchLayout::NinePatch as i32 {
             // TOP-LEFT QUAD
-            rlTexCoord2f(coord_a.x, coord_b.y); rlVertex2f(vert_a.x, vert_b.y);
-            rlTexCoord2f(coord_b.x, coord_b.y); rlVertex2f(vert_b.x, vert_b.y);
-            rlTexCoord2f(coord_b.x, coord_a.y); rlVertex2f(vert_b.x, vert_a.y);
-            rlTexCoord2f(coord_a.x, coord_a.y); rlVertex2f(vert_a.x, vert_a.y);
+            TextureTexCoord(layer, coord_a.x, coord_b.y); rlVertex2f(vert_a.x, vert_b.y);
+            TextureTexCoord(layer, coord_b.x, coord_b.y); rlVertex2f(vert_b.x, vert_b.y);
+            TextureTexCoord(layer, coord_b.x, coord_a.y); rlVertex2f(vert_b.x, vert_a.y);
+            TextureTexCoord(layer, coord_a.x, coord_a.y); rlVertex2f(vert_a.x, vert_a.y);
 
             if draw_center {
                 // TOP-CENTER QUAD
-                rlTexCoord2f(coord_b.x, coord_b.y); rlVertex2f(vert_b.x, vert_b.y);
-                rlTexCoord2f(coord_c.x, coord_b.y); rlVertex2f(vert_c.x, vert_b.y);
-                rlTexCoord2f(coord_c.x, coord_a.y); rlVertex2f(vert_c.x, vert_a.y);
-                rlTexCoord2f(coord_b.x, coord_a.y); rlVertex2f(vert_b.x, vert_a.y);
+                TextureTexCoord(layer, coord_b.x, coord_b.y); rlVertex2f(vert_b.x, vert_b.y);
+                TextureTexCoord(layer, coord_c.x, coord_b.y); rlVertex2f(vert_c.x, vert_b.y);
+                TextureTexCoord(layer, coord_c.x, coord_a.y); rlVertex2f(vert_c.x, vert_a.y);
+                TextureTexCoord(layer, coord_b.x, coord_a.y); rlVertex2f(vert_b.x, vert_a.y);
             }
 
             // TOP-RIGHT QUAD
-            rlTexCoord2f(coord_c.x, coord_b.y); rlVertex2f(vert_c.x, vert_b.y);
-            rlTexCoord2f(coord_d.x, coord_b.y); rlVertex2f(vert_d.x, vert_b.y);
-            rlTexCoord2f(coord_d.x, coord_a.y); rlVertex2f(vert_d.x, vert_a.y);
-            rlTexCoord2f(coord_c.x, coord_a.y); rlVertex2f(vert_c.x, vert_a.y);
+            TextureTexCoord(layer, coord_c.x, coord_b.y); rlVertex2f(vert_c.x, vert_b.y);
+            TextureTexCoord(layer, coord_d.x, coord_b.y); rlVertex2f(vert_d.x, vert_b.y);
+            TextureTexCoord(layer, coord_d.x, coord_a.y); rlVertex2f(vert_d.x, vert_a.y);
+            TextureTexCoord(layer, coord_c.x, coord_a.y); rlVertex2f(vert_c.x, vert_a.y);
 
             if draw_middle {
                 // MIDDLE-LEFT QUAD
-                rlTexCoord2f(coord_a.x, coord_c.y); rlVertex2f(vert_a.x, vert_c.y);
-                rlTexCoord2f(coord_b.x, coord_c.y); rlVertex2f(vert_b.x, vert_c.y);
-                rlTexCoord2f(coord_b.x, coord_b.y); rlVertex2f(vert_b.x, vert_b.y);
-                rlTexCoord2f(coord_a.x, coord_b.y); rlVertex2f(vert_a.x, vert_b.y);
+                TextureTexCoord(layer, coord_a.x, coord_c.y); rlVertex2f(vert_a.x, vert_c.y);
+                TextureTexCoord(layer, coord_b.x, coord_c.y); rlVertex2f(vert_b.x, vert_c.y);
+                TextureTexCoord(layer, coord_b.x, coord_b.y); rlVertex2f(vert_b.x, vert_b.y);
+                TextureTexCoord(layer, coord_a.x, coord_b.y); rlVertex2f(vert_a.x, vert_b.y);
 
                 if draw_center {
                     // MIDDLE-CENTER QUAD
-                    rlTexCoord2f(coord_b.x, coord_c.y); rlVertex2f(vert_b.x, vert_c.y);
-                    rlTexCoord2f(coord_c.x, coord_c.y); rlVertex2f(vert_c.x, vert_c.y);
-                    rlTexCoord2f(coord_c.x, coord_b.y); rlVertex2f(vert_c.x, vert_b.y);
-                    rlTexCoord2f(coord_b.x, coord_b.y); rlVertex2f(vert_b.x, vert_b.y);
+                    TextureTexCoord(layer, coord_b.x, coord_c.y); rlVertex2f(vert_b.x, vert_c.y);
+                    TextureTexCoord(layer, coord_c.x, coord_c.y); rlVertex2f(vert_c.x, vert_c.y);
+                    TextureTexCoord(layer, coord_c.x, coord_b.y); rlVertex2f(vert_c.x, vert_b.y);
+                    TextureTexCoord(layer, coord_b.x, coord_b.y); rlVertex2f(vert_b.x, vert_b.y);
                 }
 
                 // MIDDLE-RIGHT QUAD
-                rlTexCoord2f(coord_c.x, coord_c.y); rlVertex2f(vert_c.x, vert_c.y);
-                rlTexCoord2f(coord_d.x, coord_c.y); rlVertex2f(vert_d.x, vert_c.y);
-                rlTexCoord2f(coord_d.x, coord_b.y); rlVertex2f(vert_d.x, vert_b.y);
-                rlTexCoord2f(coord_c.x, coord_b.y); rlVertex2f(vert_c.x, vert_b.y);
+                TextureTexCoord(layer, coord_c.x, coord_c.y); rlVertex2f(vert_c.x, vert_c.y);
+                TextureTexCoord(layer, coord_d.x, coord_c.y); rlVertex2f(vert_d.x, vert_c.y);
+                TextureTexCoord(layer, coord_d.x, coord_b.y); rlVertex2f(vert_d.x, vert_b.y);
+                TextureTexCoord(layer, coord_c.x, coord_b.y); rlVertex2f(vert_c.x, vert_b.y);
             }
 
             // BOTTOM-LEFT QUAD
-            rlTexCoord2f(coord_a.x, coord_d.y); rlVertex2f(vert_a.x, vert_d.y);
-            rlTexCoord2f(coord_b.x, coord_d.y); rlVertex2f(vert_b.x, vert_d.y);
-            rlTexCoord2f(coord_b.x, coord_c.y); rlVertex2f(vert_b.x, vert_c.y);
-            rlTexCoord2f(coord_a.x, coord_c.y); rlVertex2f(vert_a.x, vert_c.y);
+            TextureTexCoord(layer, coord_a.x, coord_d.y); rlVertex2f(vert_a.x, vert_d.y);
+            TextureTexCoord(layer, coord_b.x, coord_d.y); rlVertex2f(vert_b.x, vert_d.y);
+            TextureTexCoord(layer, coord_b.x, coord_c.y); rlVertex2f(vert_b.x, vert_c.y);
+            TextureTexCoord(layer, coord_a.x, coord_c.y); rlVertex2f(vert_a.x, vert_c.y);
 
             if draw_center {
                 // BOTTOM-CENTER QUAD
-                rlTexCoord2f(coord_b.x, coord_d.y); rlVertex2f(vert_b.x, vert_d.y);
-                rlTexCoord2f(coord_c.x, coord_d.y); rlVertex2f(vert_c.x, vert_d.y);
-                rlTexCoord2f(coord_c.x, coord_c.y); rlVertex2f(vert_c.x, vert_c.y);
-                rlTexCoord2f(coord_b.x, coord_c.y); rlVertex2f(vert_b.x, vert_c.y);
+                TextureTexCoord(layer, coord_b.x, coord_d.y); rlVertex2f(vert_b.x, vert_d.y);
+                TextureTexCoord(layer, coord_c.x, coord_d.y); rlVertex2f(vert_c.x, vert_d.y);
+                TextureTexCoord(layer, coord_c.x, coord_c.y); rlVertex2f(vert_c.x, vert_c.y);
+                TextureTexCoord(layer, coord_b.x, coord_c.y); rlVertex2f(vert_b.x, vert_c.y);
             }
 
             // BOTTOM-RIGHT QUAD
-            rlTexCoord2f(coord_c.x, coord_d.y); rlVertex2f(vert_c.x, vert_d.y);
-            rlTexCoord2f(coord_d.x, coord_d.y); rlVertex2f(vert_d.x, vert_d.y);
-            rlTexCoord2f(coord_d.x, coord_c.y); rlVertex2f(vert_d.x, vert_c.y);
-            rlTexCoord2f(coord_c.x, coord_c.y); rlVertex2f(vert_c.x, vert_c.y);
+            TextureTexCoord(layer, coord_c.x, coord_d.y); rlVertex2f(vert_c.x, vert_d.y);
+            TextureTexCoord(layer, coord_d.x, coord_d.y); rlVertex2f(vert_d.x, vert_d.y);
+            TextureTexCoord(layer, coord_d.x, coord_c.y); rlVertex2f(vert_d.x, vert_c.y);
+            TextureTexCoord(layer, coord_c.x, coord_c.y); rlVertex2f(vert_c.x, vert_c.y);
         } else if n_patch_info.layout == NPatchLayout::ThreePatchVertical as i32 {
             // TOP QUAD
-            rlTexCoord2f(coord_a.x, coord_b.y); rlVertex2f(vert_a.x, vert_b.y);
-            rlTexCoord2f(coord_d.x, coord_b.y); rlVertex2f(vert_d.x, vert_b.y);
-            rlTexCoord2f(coord_d.x, coord_a.y); rlVertex2f(vert_d.x, vert_a.y);
-            rlTexCoord2f(coord_a.x, coord_a.y); rlVertex2f(vert_a.x, vert_a.y);
+            TextureTexCoord(layer, coord_a.x, coord_b.y); rlVertex2f(vert_a.x, vert_b.y);
+            TextureTexCoord(layer, coord_d.x, coord_b.y); rlVertex2f(vert_d.x, vert_b.y);
+            TextureTexCoord(layer, coord_d.x, coord_a.y); rlVertex2f(vert_d.x, vert_a.y);
+            TextureTexCoord(layer, coord_a.x, coord_a.y); rlVertex2f(vert_a.x, vert_a.y);
 
             if draw_center {
                 // MIDDLE QUAD
-                rlTexCoord2f(coord_a.x, coord_c.y); rlVertex2f(vert_a.x, vert_c.y);
-                rlTexCoord2f(coord_d.x, coord_c.y); rlVertex2f(vert_d.x, vert_c.y);
-                rlTexCoord2f(coord_d.x, coord_b.y); rlVertex2f(vert_d.x, vert_b.y);
-                rlTexCoord2f(coord_a.x, coord_b.y); rlVertex2f(vert_a.x, vert_b.y);
+                TextureTexCoord(layer, coord_a.x, coord_c.y); rlVertex2f(vert_a.x, vert_c.y);
+                TextureTexCoord(layer, coord_d.x, coord_c.y); rlVertex2f(vert_d.x, vert_c.y);
+                TextureTexCoord(layer, coord_d.x, coord_b.y); rlVertex2f(vert_d.x, vert_b.y);
+                TextureTexCoord(layer, coord_a.x, coord_b.y); rlVertex2f(vert_a.x, vert_b.y);
             }
 
             // BOTTOM QUAD
-            rlTexCoord2f(coord_a.x, coord_d.y); rlVertex2f(vert_a.x, vert_d.y);
-            rlTexCoord2f(coord_d.x, coord_d.y); rlVertex2f(vert_d.x, vert_d.y);
-            rlTexCoord2f(coord_d.x, coord_c.y); rlVertex2f(vert_d.x, vert_c.y);
-            rlTexCoord2f(coord_a.x, coord_c.y); rlVertex2f(vert_a.x, vert_c.y);
+            TextureTexCoord(layer, coord_a.x, coord_d.y); rlVertex2f(vert_a.x, vert_d.y);
+            TextureTexCoord(layer, coord_d.x, coord_d.y); rlVertex2f(vert_d.x, vert_d.y);
+            TextureTexCoord(layer, coord_d.x, coord_c.y); rlVertex2f(vert_d.x, vert_c.y);
+            TextureTexCoord(layer, coord_a.x, coord_c.y); rlVertex2f(vert_a.x, vert_c.y);
         } else if n_patch_info.layout == NPatchLayout::ThreePatchHorizontal as i32 {
             // LEFT QUAD
-            rlTexCoord2f(coord_a.x, coord_d.y); rlVertex2f(vert_a.x, vert_d.y);
-            rlTexCoord2f(coord_b.x, coord_d.y); rlVertex2f(vert_b.x, vert_d.y);
-            rlTexCoord2f(coord_b.x, coord_a.y); rlVertex2f(vert_b.x, vert_a.y);
-            rlTexCoord2f(coord_a.x, coord_a.y); rlVertex2f(vert_a.x, vert_a.y);
+            TextureTexCoord(layer, coord_a.x, coord_d.y); rlVertex2f(vert_a.x, vert_d.y);
+            TextureTexCoord(layer, coord_b.x, coord_d.y); rlVertex2f(vert_b.x, vert_d.y);
+            TextureTexCoord(layer, coord_b.x, coord_a.y); rlVertex2f(vert_b.x, vert_a.y);
+            TextureTexCoord(layer, coord_a.x, coord_a.y); rlVertex2f(vert_a.x, vert_a.y);
 
             if draw_center {
                 // CENTER QUAD
-                rlTexCoord2f(coord_b.x, coord_d.y); rlVertex2f(vert_b.x, vert_d.y);
-                rlTexCoord2f(coord_c.x, coord_d.y); rlVertex2f(vert_c.x, vert_d.y);
-                rlTexCoord2f(coord_c.x, coord_a.y); rlVertex2f(vert_c.x, vert_a.y);
-                rlTexCoord2f(coord_b.x, coord_a.y); rlVertex2f(vert_b.x, vert_a.y);
+                TextureTexCoord(layer, coord_b.x, coord_d.y); rlVertex2f(vert_b.x, vert_d.y);
+                TextureTexCoord(layer, coord_c.x, coord_d.y); rlVertex2f(vert_c.x, vert_d.y);
+                TextureTexCoord(layer, coord_c.x, coord_a.y); rlVertex2f(vert_c.x, vert_a.y);
+                TextureTexCoord(layer, coord_b.x, coord_a.y); rlVertex2f(vert_b.x, vert_a.y);
             }
 
             // RIGHT QUAD
-            rlTexCoord2f(coord_c.x, coord_d.y); rlVertex2f(vert_c.x, vert_d.y);
-            rlTexCoord2f(coord_d.x, coord_d.y); rlVertex2f(vert_d.x, vert_d.y);
-            rlTexCoord2f(coord_d.x, coord_a.y); rlVertex2f(vert_d.x, vert_a.y);
-            rlTexCoord2f(coord_c.x, coord_a.y); rlVertex2f(vert_c.x, vert_a.y);
+            TextureTexCoord(layer, coord_c.x, coord_d.y); rlVertex2f(vert_c.x, vert_d.y);
+            TextureTexCoord(layer, coord_d.x, coord_d.y); rlVertex2f(vert_d.x, vert_d.y);
+            TextureTexCoord(layer, coord_d.x, coord_a.y); rlVertex2f(vert_d.x, vert_a.y);
+            TextureTexCoord(layer, coord_c.x, coord_a.y); rlVertex2f(vert_c.x, vert_a.y);
         }
 
         rlEnd();
@@ -1012,7 +1088,7 @@ pub fn Fade(color: Color, alpha: f32) -> Color {
     result
 }
 
-pub static mut MISSING_TEXTURE: Texture = Texture { id: 0, width: 0, height: 0, mipmaps: 0, format: 0 };
+pub static mut MISSING_TEXTURE: Texture = Texture { kind: TextureKind::Texture2D, id: 0, width: 0, height: 0, mipmaps: 0, format: 0 };
 /// Creates a 2x2 magenta/black checkerboard fallback texture.
 /// 
 /// # Safety
@@ -1058,5 +1134,61 @@ pub unsafe fn init_missing_texture() {
     // Unbind texture
     gl::BindTexture(gl::TEXTURE_2D, 0);
 
-    MISSING_TEXTURE = Texture { id: texture_id, width: 32, height: 32, format: 0, mipmaps: 1 };
+    MISSING_TEXTURE = Texture { kind: TextureKind::Texture2D, id: texture_id, width: 32, height: 32, format: 7, mipmaps: 1 };
+}
+
+unsafe fn TextureTexCoord(layer: Option<i32>, u: f32, v: f32) {
+    rlTexCoord3f(u, v, layer.unwrap_or(0) as f32);
+}
+
+pub fn DrawTextureArray(texture: &Texture, layer: i32, x: i32, y: i32, tint: Color) {
+    DrawTextureArrayV(texture, layer, Vector2::new(x as f32, y as f32), tint);
+}
+pub fn DrawTextureArrayV(texture: &Texture, layer: i32, position: Vector2, tint: Color) {
+    DrawTextureArrayEx(texture, layer, position, 0.0, 1.0, tint);
+}
+pub fn DrawTextureArrayEx(texture: &Texture, layer: i32, position: Vector2, rotation: f32, scale: f32, tint: Color) {
+    DrawTextureArrayPro(texture, layer, Rectangle::new(0.0, 0.0, texture.width as f32, texture.height as f32),
+        Rectangle::new(position.x, position.y, texture.width as f32*scale, texture.height as f32*scale), Vector2::ZERO, rotation, tint);
+}
+pub fn DrawTextureArrayRec(texture: &Texture, layer: i32, source: Rectangle, position: Vector2, tint: Color) {
+    DrawTextureArrayPro(texture, layer, source, Rectangle::new(position.x, position.y, source.width.abs(), source.height.abs()), Vector2::ZERO, 0.0, tint);
+}
+pub fn DrawTextureArrayPro(texture: &Texture, layer: i32, source: Rectangle, dest: Rectangle, origin: Vector2, rotation: f32, tint: Color) {
+    DrawTextureProLayer(texture, Some(layer), source, dest, origin, rotation, tint);
+}
+pub unsafe fn DrawTextureArrayNPatch(texture: &Texture, layer: i32, info: NPatchInfo, dest: Rectangle, origin: Vector2, rotation: f32, tint: Color) {
+    DrawTextureNPatchLayer(texture, Some(layer), info, dest, origin, rotation, tint);
+}
+
+#[cfg(test)]
+mod array_validation_tests {
+    use super::*;
+
+    #[test]
+    fn array_images_require_matching_metadata_and_every_mip_byte() {
+        let image = Image::new(vec![0; 20], 2, 2, 2, 7);
+        assert!(TextureArrayImagesValid(&[image.clone(), image.clone()]));
+        for changed in [
+            Image::new(vec![0; 20], 1, 2, 2, 7),
+            Image::new(vec![0; 20], 2, 1, 2, 7),
+            Image::new(vec![0; 20], 2, 2, 1, 7),
+            Image::new(vec![0; 20], 2, 2, 2, 4),
+            Image::new(vec![0; 19], 2, 2, 2, 7),
+            Image::new(vec![0; 20], 2, 2, i32::MAX, 7),
+        ] { assert!(!TextureArrayImagesValid(&[image.clone(), changed])); }
+        assert!(!TextureArrayImagesValid(&[Image::new(vec![0; 8], 2, 2, 1, 14)]));
+    }
+
+    #[test]
+    fn update_validation_accepts_only_complete_in_bounds_slices() {
+        if !rlgl::rlIsTextureArraySupported() { return; }
+        let texture = Texture { id: 1, width: 2, height: 2, format: 7, mipmaps: 1,
+            kind: TextureKind::Texture2DArray { slices: 2 } };
+        let rec = Rectangle::new(1.0, 1.0, 1.0, 1.0);
+        assert!(TextureUpdateValid(texture, Some(1), rec, &[0; 4]));
+        assert!(!TextureUpdateValid(texture, Some(1), rec, &[0; 3]));
+        assert!(!TextureUpdateValid(texture, Some(2), rec, &[0; 4]));
+        assert!(!TextureUpdateValid(texture, None, rec, &[0; 4]));
+    }
 }
