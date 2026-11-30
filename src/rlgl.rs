@@ -4150,99 +4150,105 @@ pub unsafe fn rlLoadShaderDefault()
 
     // Vertex shader directly defined, no external file required
     #[cfg(feature = "GRAPHICS_API_OPENGL_33")]
-    let defaultVShaderCode = c"#version 330                       \n\
-in vec3 vertexPosition;            \n\
-in vec3 vertexTexCoord;            \n\
-in vec4 vertexColor;               \n\
-flat out float fragLayer;          \n\
-out vec2 fragTexCoord;             \n\
-out vec4 fragColor;                \n\
-uniform mat4 mvp;                  \n\
-void main()                        \n\
-{                                  \n\
-    fragTexCoord = vertexTexCoord.xy; \n\
-    fragLayer = vertexTexCoord.z; \n\
-    fragColor = vertexColor;       \n\
-    gl_Position = mvp*vec4(vertexPosition, 1.0); \n\
-}                                  \n";
+    let defaultVShaderCode = cr#"#version 330
+in vec3 vertexPosition;
+in vec3 vertexTexCoord;
+in vec4 vertexColor;
+flat out float fragLayer;
+out vec2 fragTexCoord;
+out vec4 fragColor;
+uniform mat4 mvp;
+void main()
+{
+    fragTexCoord = vertexTexCoord.xy;
+    fragLayer = vertexTexCoord.z;
+    fragColor = vertexColor;
+    gl_Position = mvp*vec4(vertexPosition, 1.0);
+}
+"#;
 
     #[cfg(all(feature = "GRAPHICS_API_OPENGL_ES3", not(feature = "GRAPHICS_API_OPENGL_33")))]
-    let defaultVShaderCode = c"#version 300 es                    \n\
-precision mediump float;           \n\
-in vec3 vertexPosition;            \n\
-in vec3 vertexTexCoord;            \n\
-in vec4 vertexColor;               \n\
-flat out float fragLayer;          \n\
-out vec2 fragTexCoord;             \n\
-out vec4 fragColor;                \n\
-uniform mat4 mvp;                  \n\
-void main()                        \n\
-{                                  \n\
-    fragTexCoord = vertexTexCoord.xy; \n\
-    fragLayer = vertexTexCoord.z; \n\
-    fragColor = vertexColor;       \n\
-    gl_Position = mvp*vec4(vertexPosition, 1.0); \n\
-}                                  \n";
+    let defaultVShaderCode = cr#"#version 300 es
+precision mediump float;
+in vec3 vertexPosition;
+in vec3 vertexTexCoord;
+in vec4 vertexColor;
+flat out float fragLayer;
+out vec2 fragTexCoord;
+out vec4 fragColor;
+uniform mat4 mvp;
+void main()
+{
+    fragTexCoord = vertexTexCoord.xy;
+    fragLayer = vertexTexCoord.z;
+    fragColor = vertexColor;
+    gl_Position = mvp*vec4(vertexPosition, 1.0);
+}
+"#;
 
     #[cfg(all(feature = "GRAPHICS_API_OPENGL_ES2", not(feature = "GRAPHICS_API_OPENGL_ES3"), not(feature = "GRAPHICS_API_OPENGL_33")))]
-    let defaultVShaderCode = c"#version 100                       \n\
-precision mediump float;           \n\
-attribute vec3 vertexPosition;     \n\
-attribute vec2 vertexTexCoord;     \n\
-attribute vec4 vertexColor;        \n\
-varying vec2 fragTexCoord;         \n\
-varying vec4 fragColor;            \n\
-uniform mat4 mvp;                  \n\
-void main()                        \n\
-{                                  \n\
-    fragTexCoord = vertexTexCoord; \n\
-    fragColor = vertexColor;       \n\
-    gl_Position = mvp*vec4(vertexPosition, 1.0); \n\
-}                                  \n";
+    let defaultVShaderCode = cr#"#version 100
+precision mediump float;
+attribute vec3 vertexPosition;
+attribute vec2 vertexTexCoord;
+attribute vec4 vertexColor;
+varying vec2 fragTexCoord;
+varying vec4 fragColor;
+uniform mat4 mvp;
+void main()
+{
+    fragTexCoord = vertexTexCoord;
+    fragColor = vertexColor;
+    gl_Position = mvp*vec4(vertexPosition, 1.0);
+}
+"#;
 
     #[cfg(not(any(feature = "GRAPHICS_API_OPENGL_33", feature = "GRAPHICS_API_OPENGL_ES2", feature = "GRAPHICS_API_OPENGL_ES3")))]
     let defaultVShaderCode = c"";
 
     // Fragment shader directly defined, no external file required
     #[cfg(feature = "GRAPHICS_API_OPENGL_33")]
-    let defaultFShaderCode = c"#version 330       \n\
-in vec2 fragTexCoord;              \n\
-in vec4 fragColor;                 \n\
-out vec4 finalColor;               \n\
-uniform sampler2D texture0;        \n\
-uniform vec4 colDiffuse;           \n\
-void main()                        \n\
-{                                  \n\
-    vec4 texelColor = texture(texture0, fragTexCoord);   \n\
-    finalColor = texelColor*colDiffuse*fragColor;        \n\
-}                                  \n";
+    let defaultFShaderCode = cr#"#version 330
+in vec2 fragTexCoord;
+in vec4 fragColor;
+out vec4 finalColor;
+uniform sampler2D texture0;
+uniform vec4 colDiffuse;
+void main()
+{
+    vec4 texelColor = texture(texture0, fragTexCoord);
+    finalColor = texelColor*colDiffuse*fragColor;
+}
+"#;
 
     #[cfg(all(feature = "GRAPHICS_API_OPENGL_ES3", not(feature = "GRAPHICS_API_OPENGL_33")))]
-    let defaultFShaderCode = c"#version 300 es                    \n\
-precision mediump float;           \n\
-in vec2 fragTexCoord;              \n\
-in vec4 fragColor;                 \n\
-out vec4 finalColor;               \n\
-uniform sampler2D texture0;        \n\
-uniform vec4 colDiffuse;           \n\
-void main()                        \n\
-{                                  \n\
-    vec4 texelColor = texture(texture0, fragTexCoord);   \n\
-    finalColor = texelColor*colDiffuse*fragColor;        \n\
-}                                  \n";
+    let defaultFShaderCode = cr#"#version 300 es
+precision mediump float;
+in vec2 fragTexCoord;
+in vec4 fragColor;
+out vec4 finalColor;
+uniform sampler2D texture0;
+uniform vec4 colDiffuse;
+void main()
+{
+    vec4 texelColor = texture(texture0, fragTexCoord);
+    finalColor = texelColor*colDiffuse*fragColor;
+}
+"#;
 
     #[cfg(all(feature = "GRAPHICS_API_OPENGL_ES2", not(feature = "GRAPHICS_API_OPENGL_ES3"), not(feature = "GRAPHICS_API_OPENGL_33")))]
-    let defaultFShaderCode = c"#version 100                       \n\
-precision mediump float;           \n\
-varying vec2 fragTexCoord;         \n\
-varying vec4 fragColor;            \n\
-uniform sampler2D texture0;        \n\
-uniform vec4 colDiffuse;           \n\
-void main()                        \n\
-{                                  \n\
-    vec4 texelColor = texture2D(texture0, fragTexCoord); \n\
-    gl_FragColor = texelColor*colDiffuse*fragColor;      \n\
-}                                  \n";
+    let defaultFShaderCode = cr#"#version 100
+precision mediump float;
+varying vec2 fragTexCoord;
+varying vec4 fragColor;
+uniform sampler2D texture0;
+uniform vec4 colDiffuse;
+void main()
+{
+    vec4 texelColor = texture2D(texture0, fragTexCoord);
+    gl_FragColor = texelColor*colDiffuse*fragColor;
+}
+"#;
 
     #[cfg(not(any(feature = "GRAPHICS_API_OPENGL_33", feature = "GRAPHICS_API_OPENGL_ES2", feature = "GRAPHICS_API_OPENGL_ES3")))]
     let defaultFShaderCode = c"";
@@ -4250,33 +4256,35 @@ void main()                        \n\
     // Fragment shader used for texture arrays, defined in full so the flat layer
     // varying and the sampler2DArray type are visible where the shader is declared
     #[cfg(feature = "GRAPHICS_API_OPENGL_33")]
-    let defaultArrayFShaderCode = c"#version 330       \n\
-flat in float fragLayer;           \n\
-in vec2 fragTexCoord;              \n\
-in vec4 fragColor;                 \n\
-out vec4 finalColor;               \n\
-uniform highp sampler2DArray texture0; \n\
-uniform vec4 colDiffuse;           \n\
-void main()                        \n\
-{                                  \n\
-    vec4 texelColor = texture(texture0, vec3(fragTexCoord, fragLayer)); \n\
-    finalColor = texelColor*colDiffuse*fragColor;        \n\
-}                                  \n";
+    let defaultArrayFShaderCode = cr#"#version 330
+flat in float fragLayer;
+in vec2 fragTexCoord;
+in vec4 fragColor;
+out vec4 finalColor;
+uniform highp sampler2DArray texture0;
+uniform vec4 colDiffuse;
+void main()
+{
+    vec4 texelColor = texture(texture0, vec3(fragTexCoord, fragLayer));
+    finalColor = texelColor*colDiffuse*fragColor;
+}
+"#;
 
     #[cfg(all(feature = "GRAPHICS_API_OPENGL_ES3", not(feature = "GRAPHICS_API_OPENGL_33")))]
-    let defaultArrayFShaderCode = c"#version 300 es                    \n\
-precision mediump float;           \n\
-flat in float fragLayer;           \n\
-in vec2 fragTexCoord;              \n\
-in vec4 fragColor;                 \n\
-out vec4 finalColor;               \n\
-uniform highp sampler2DArray texture0; \n\
-uniform vec4 colDiffuse;           \n\
-void main()                        \n\
-{                                  \n\
-    vec4 texelColor = texture(texture0, vec3(fragTexCoord, fragLayer)); \n\
-    finalColor = texelColor*colDiffuse*fragColor;        \n\
-}                                  \n";
+    let defaultArrayFShaderCode = cr#"#version 300 es
+precision mediump float;
+flat in float fragLayer;
+in vec2 fragTexCoord;
+in vec4 fragColor;
+out vec4 finalColor;
+uniform highp sampler2DArray texture0;
+uniform vec4 colDiffuse;
+void main()
+{
+    vec4 texelColor = texture(texture0, vec3(fragTexCoord, fragLayer));
+    finalColor = texelColor*colDiffuse*fragColor;
+}
+"#;
 
     // NOTE: Compiled vertex/fragment shaders are not deleted,
     // they are kept for re-use as default shaders in case some shader loading fails
