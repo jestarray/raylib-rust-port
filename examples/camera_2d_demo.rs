@@ -1,14 +1,9 @@
 use raylib::core::{
-    begin_drawing, begin_mode_2d, clear_background, close_window, end_drawing, end_mode_2d,
-    get_mouse_wheel_move, get_random_value, init_window, is_key_down, is_key_pressed,
-    set_target_fps,
+    get_mouse_wheel_move, get_random_value, is_key_down, is_key_pressed, set_target_fps,
 };
+use raylib::handle::{RaylibBuilder, RaylibDraw, RaylibMode2DExt};
 use raylib::rcolors::{BLACK, BLUE, DARKGRAY, GREEN, RAYWHITE, RED, SKYBLUE};
 use raylib::sdl::window_should_close;
-use raylib::shapes::{
-    draw_circle_gradient, draw_line, draw_rectangle, draw_rectangle_lines, draw_rectangle_rec,
-};
-use raylib::text::draw_text;
 use raylib::types::{Camera2D, Color, KeyboardKey, Rectangle, Vector2};
 
 const MAX_BUILDINGS: usize = 100;
@@ -18,11 +13,10 @@ fn main() {
     let screen_width = 800;
     let screen_height = 450;
 
-    init_window(
-        screen_width,
-        screen_height,
-        "raylib-rs [core] example - 2d camera",
-    );
+    let mut rl = RaylibBuilder::default()
+        .size(screen_width, screen_height)
+        .title("raylib-rs [core] example - 2d camera")
+        .build();
 
     let mut player = Rectangle::new(400.0, 280.0, 40.0, 40.0);
     let mut buildings = [Rectangle::default(); MAX_BUILDINGS];
@@ -91,51 +85,48 @@ fn main() {
         }
 
         // Draw
-        begin_drawing();
-        clear_background(RAYWHITE);
+        let mut d = rl.begin_drawing();
+        d.clear_background(RAYWHITE);
 
-        begin_mode_2d(camera);
-        draw_rectangle(-6000, 320, 13000, 8000, DARKGRAY);
+        {
+            let mut d = d.begin_mode2D(camera);
+            d.draw_rectangle(-6000, 320, 13000, 8000, DARKGRAY);
 
-        for i in 0..MAX_BUILDINGS {
-            draw_rectangle_rec(buildings[i], build_colors[i]);
-        }
+            for i in 0..MAX_BUILDINGS {
+                d.draw_rectangle_rec(buildings[i], build_colors[i]);
+            }
 
-        draw_rectangle_rec(player, RED);
-        draw_circle_gradient(player.xy(), 100.0, Color::GREEN, Color::BLANK);
+            d.draw_rectangle_rec(player, RED);
+            d.draw_circle_gradient(player.xy(), 100.0, Color::GREEN, Color::BLANK);
 
-        draw_line(
-            camera.target.x as i32,
-            -screen_height * 10,
-            camera.target.x as i32,
-            screen_height * 10,
-            GREEN,
-        );
-        draw_line(
-            -screen_width * 10,
-            camera.target.y as i32,
-            screen_width * 10,
-            camera.target.y as i32,
-            GREEN,
-        );
-        end_mode_2d();
+            d.draw_line(
+                camera.target.x as i32,
+                -screen_height * 10,
+                camera.target.x as i32,
+                screen_height * 10,
+                GREEN,
+            );
+            d.draw_line(
+                -screen_width * 10,
+                camera.target.y as i32,
+                screen_width * 10,
+                camera.target.y as i32,
+                GREEN,
+            );
+        } // end_mode2D runs here
 
-        draw_rectangle(0, 0, screen_width, 5, RED);
-        draw_rectangle(0, 5, 5, screen_height - 10, RED);
-        draw_rectangle(screen_width - 5, 5, 5, screen_height - 10, RED);
-        draw_rectangle(0, screen_height - 5, screen_width, 5, RED);
+        d.draw_rectangle(0, 0, screen_width, 5, RED);
+        d.draw_rectangle(0, 5, 5, screen_height - 10, RED);
+        d.draw_rectangle(screen_width - 5, 5, 5, screen_height - 10, RED);
+        d.draw_rectangle(0, screen_height - 5, screen_width, 5, RED);
 
-        draw_rectangle(10, 10, 250, 113, SKYBLUE.fade(0.5));
-        draw_rectangle_lines(10, 10, 250, 113, BLUE);
+        d.draw_rectangle(10, 10, 250, 113, SKYBLUE.fade(0.5));
+        d.draw_rectangle_lines(10, 10, 250, 113, BLUE);
 
-        draw_text("Free 2D camera controls:", 20, 20, 10, BLACK);
-        draw_text("- Right/Left to move player", 40, 40, 10, DARKGRAY);
-        draw_text("- Mouse Wheel to Zoom in-out", 40, 60, 10, DARKGRAY);
-        draw_text("- A / S to Rotate", 40, 80, 10, DARKGRAY);
-        draw_text("- R to reset Zoom and Rotation", 40, 100, 10, DARKGRAY);
-
-        end_drawing();
-    }
-
-    close_window();
+        d.draw_text("Free 2D camera controls:", 20, 20, 10, BLACK);
+        d.draw_text("- Right/Left to move player", 40, 40, 10, DARKGRAY);
+        d.draw_text("- Mouse Wheel to Zoom in-out", 40, 60, 10, DARKGRAY);
+        d.draw_text("- A / S to Rotate", 40, 80, 10, DARKGRAY);
+        d.draw_text("- R to reset Zoom and Rotation", 40, 100, 10, DARKGRAY);
+    } // end_drawing runs here
 }

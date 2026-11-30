@@ -1,6 +1,6 @@
 //! cargo run --example texture_array_floors
 //! For a finite visual check: -- --frames=3 --screenshot=target/texture-array-floors.png
-use raylib::core::{self, *};
+use raylib::core::{self, is_key_pressed, set_target_fps};
 use raylib::handle::{RaylibBuilder, RaylibDraw};
 use raylib::rcolors::*;
 use raylib::textures::{load_texture, load_texture_array};
@@ -20,7 +20,7 @@ fn main() {
     let screenshot = args
         .iter()
         .find_map(|arg| arg.strip_prefix("--screenshot="));
-    let mut window = RaylibBuilder::default()
+    let mut rl = RaylibBuilder::default()
         .size(1040, 680)
         .title("Texture arrays - floor gallery")
         .build();
@@ -56,7 +56,7 @@ fn main() {
         floors.update_texture_layer(33, &original.data);
         let angle = frame as f32 * 0.5;
         {
-            let mut d = window.begin_drawing();
+            let mut d = rl.begin_drawing();
             d.clear_background(Color::new(24, 28, 38, 255));
             d.draw_text("34 floors, one array texture", 24, 16, 28, RAYWHITE);
             // Consecutive layers share a draw record. Put labels after the whole grid.

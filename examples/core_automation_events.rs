@@ -1,19 +1,14 @@
 use log::info;
 use raylib::core::{
-    begin_drawing, begin_mode_2d, clear_background, close_window, end_drawing, end_mode_2d,
-    get_mouse_wheel_move, init_window,
-    is_file_dropped, is_key_down, is_key_pressed, load_automation_event_list,
-    set_automation_event_base_frame,
-    set_target_fps, start_automation_event_recording, stop_automation_event_recording,
+    get_mouse_wheel_move, is_file_dropped, is_key_down, is_key_pressed, load_automation_event_list,
+    set_automation_event_base_frame, set_target_fps, start_automation_event_recording,
+    stop_automation_event_recording,
 };
+use raylib::handle::{RaylibBuilder, RaylibDraw, RaylibMode2DExt};
 use raylib::rcolors::{
     BLACK, BLUE, DARKGRAY, DARKGREEN, GRAY, LIGHTGRAY, LIME, MAROON, RED, SKYBLUE,
 };
 use raylib::sdl::window_should_close;
-use raylib::shapes::{
-    draw_circle, draw_rectangle, draw_rectangle_lines, draw_rectangle_rec, draw_triangle,
-};
-use raylib::text::draw_text;
 use raylib::types::{Camera2D, Color, KeyboardKey, Rectangle, Vector2};
 
 const GRAVITY: f32 = 400.0;
@@ -46,11 +41,10 @@ fn start() {
     let screen_width: i32 = 800;
     let screen_height: i32 = 450;
 
-    init_window(
-        screen_width,
-        screen_height,
-        "raylib [core] example - automation events",
-    );
+    let mut rl = RaylibBuilder::default()
+        .size(screen_width, screen_height)
+        .title("raylib [core] example - automation events")
+        .build();
 
     // Define player
     let mut player = Player::default();
@@ -139,7 +133,6 @@ fn start() {
         let delta_time: f32 = 0.015; // get_frame_time();
 
         // Dropped files logic
-        // Dropped files logic
         if is_file_dropped() {
             // TODO: load the dropped .rae file to replay it. That needs LoadDroppedFiles(),
             // which this port does not implement yet.
@@ -202,7 +195,8 @@ fn start() {
             // NOTE: Multiple events could be executed in a single frame
             let events = aelist.snapshot();
             while current_play_frame < events.count as usize
-                && play_frame_counter == events.events[current_play_frame].frame {
+                && play_frame_counter == events.events[current_play_frame].frame
+            {
                 events.events[current_play_frame].play_automation_event();
                 current_play_frame += 1;
 
@@ -310,50 +304,50 @@ fn start() {
         }
 
         // Draw
-        begin_drawing();
+        let mut d = rl.begin_drawing();
 
-        clear_background(LIGHTGRAY);
+        d.clear_background(LIGHTGRAY);
 
-        begin_mode_2d(camera);
+        {
+            let mut d = d.begin_mode2D(camera);
 
-        // Draw environment elements
-        for i in 0..MAX_ENVIRONMENT_ELEMENTS {
-            draw_rectangle_rec(env_elements[i].rect, env_elements[i].color);
-        }
+            // Draw environment elements
+            for i in 0..MAX_ENVIRONMENT_ELEMENTS {
+                d.draw_rectangle_rec(env_elements[i].rect, env_elements[i].color);
+            }
 
-        // Draw player rectangle
-        draw_rectangle_rec(
-            Rectangle {
-                x: player.position.x - 20.0,
-                y: player.position.y - 40.0,
-                width: 40.0,
-                height: 40.0,
-            },
-            RED,
-        );
-
-        end_mode_2d();
+            // Draw player rectangle
+            d.draw_rectangle_rec(
+                Rectangle {
+                    x: player.position.x - 20.0,
+                    y: player.position.y - 40.0,
+                    width: 40.0,
+                    height: 40.0,
+                },
+                RED,
+            );
+        } // end_mode2D runs here
 
         // Draw game controls
-        draw_rectangle(10, 10, 290, 145, SKYBLUE.fade(0.5));
-        draw_rectangle_lines(10, 10, 290, 145, BLUE.fade(0.8));
+        d.draw_rectangle(10, 10, 290, 145, SKYBLUE.fade(0.5));
+        d.draw_rectangle_lines(10, 10, 290, 145, BLUE.fade(0.8));
 
-        draw_text("Controls:", 20, 20, 10, BLACK);
-        draw_text("- RIGHT | LEFT: Player movement", 30, 40, 10, DARKGRAY);
-        draw_text("- SPACE: Player jump", 30, 60, 10, DARKGRAY);
-        draw_text("- R: Reset game state", 30, 80, 10, DARKGRAY);
+        d.draw_text("Controls:", 20, 20, 10, BLACK);
+        d.draw_text("- RIGHT | LEFT: Player movement", 30, 40, 10, DARKGRAY);
+        d.draw_text("- SPACE: Player jump", 30, 60, 10, DARKGRAY);
+        d.draw_text("- R: Reset game state", 30, 80, 10, DARKGRAY);
 
-        draw_text("- S: START/STOP RECORDING INPUT EVENTS", 30, 110, 10, BLACK);
-        draw_text("- A: REPLAY LAST RECORDED INPUT EVENTS", 30, 130, 10, BLACK);
+        d.draw_text("- S: START/STOP RECORDING INPUT EVENTS", 30, 110, 10, BLACK);
+        d.draw_text("- A: REPLAY LAST RECORDED INPUT EVENTS", 30, 130, 10, BLACK);
 
         // Draw automation events recording indicator
         if event_recording {
-            draw_rectangle(10, 160, 290, 30, RED.fade(0.3));
-            draw_rectangle_lines(10, 160, 290, 30, MAROON.fade(0.8));
-            draw_circle(30, 175, 10.0, MAROON);
+            d.draw_rectangle(10, 160, 290, 30, RED.fade(0.3));
+            d.draw_rectangle_lines(10, 160, 290, 30, MAROON.fade(0.8));
+            d.draw_circle(30, 175, 10.0, MAROON);
 
             if ((frame_counter / 15) % 2) == 1 {
-                draw_text(
+                d.draw_text(
                     &format!("RECORDING EVENTS... [{}]", aelist.count()),
                     50,
                     170,
@@ -362,9 +356,9 @@ fn start() {
                 );
             }
         } else if event_playing {
-            draw_rectangle(10, 160, 290, 30, LIME.fade(0.3));
-            draw_rectangle_lines(10, 160, 290, 30, DARKGREEN.fade(0.8));
-            draw_triangle(
+            d.draw_rectangle(10, 160, 290, 30, LIME.fade(0.3));
+            d.draw_rectangle_lines(10, 160, 290, 30, DARKGREEN.fade(0.8));
+            d.draw_triangle(
                 Vector2 { x: 20.0, y: 165.0 },
                 Vector2 { x: 20.0, y: 185.0 },
                 Vector2 { x: 40.0, y: 175.0 },
@@ -372,7 +366,7 @@ fn start() {
             );
 
             if ((frame_counter / 15) % 2) == 1 {
-                draw_text(
+                d.draw_text(
                     &format!("PLAYING RECORDED EVENTS... [{}]", current_play_frame),
                     50,
                     170,
@@ -381,10 +375,5 @@ fn start() {
                 );
             }
         }
-
-        end_drawing();
-    }
-
-    // De-Initialization
-    close_window(); // Close window and OpenGL context
+    } // end_drawing runs here
 }

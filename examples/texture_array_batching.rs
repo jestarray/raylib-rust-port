@@ -1,7 +1,11 @@
 //! cargo run --example texture_array_batching
 //! SPACE compares arrays with separate 2D textures; UP/DOWN changes the sprite count.
 //! --frames=3 exits automatically; --2d selects the separate-texture path.
-use raylib::{core::*, rcolors::*, sdl::window_should_close, text::*, textures::*, types::*};
+use raylib::core::{is_key_pressed, set_target_fps};
+use raylib::handle::{RaylibBuilder, RaylibDraw};
+use raylib::rcolors::*;
+use raylib::sdl::window_should_close;
+use raylib::types::*;
 
 #[path = "support/floor_images.rs"]
 mod floor_images;
@@ -13,10 +17,12 @@ fn main() {
         .iter()
         .find_map(|arg| arg.strip_prefix("--frames=")?.parse().ok());
     let mut use_arrays = !args.iter().any(|arg| arg == "--2d");
-    init_window(1024, 640, "Floor arrays - batching stress test");
+    let mut rl = RaylibBuilder::default()
+        .size(1024, 640)
+        .title("Floor arrays - batching stress test")
+        .build();
     if !raylib::rlgl::rlIsTextureArraySupported() {
         eprintln!("This example requires desktop OpenGL 3.3+ or OpenGL ES3.");
-        close_window();
         return;
     }
     let paths: Vec<_> = (0..34)
@@ -39,20 +45,19 @@ fn main() {
         if is_key_pressed(KeyboardKey::KEY_DOWN) {
             count = count.saturating_sub(5_000).max(5_000);
         }
-        begin_drawing();
-        clear_background(BLACK);
+        let mut d = rl.begin_drawing();
+        d.clear_background(BLACK);
         // Repeatable positions/layers make the two paths visually identical.
         for i in 0..count {
             let layer = (i * 13 + i / 64) % 34;
             let position = Vector2::new(((i * 37) % 1008) as f32, 68.0 + ((i * 53) % 544) as f32);
             if use_arrays {
-                draw_texture_array_ex(&array, layer as i32, position, 0.0, 0.5, WHITE);
+                d.draw_texture_array_ex(&array, layer as i32, position, 0.0, 0.5, WHITE);
             } else {
-                draw_texture_ex(&separate[layer], position, 0.0, 0.5, WHITE);
+                d.draw_texture_ex(&separate[layer], position, 0.0, 0.5, WHITE);
             }
         }
-        draw_rectangle_header(use_arrays, count);
-        end_drawing();
+        draw_rectangle_header(&mut d, use_arrays, count);
         frame += 1;
         if frames.is_some_and(|limit| frame >= limit) {
             break;
@@ -62,12 +67,11 @@ fn main() {
     for texture in &mut separate {
         texture.unload_texture();
     }
-    close_window();
 }
 
-fn draw_rectangle_header(arrays: bool, count: usize) {
-    raylib::shapes::draw_rectangle(0, 0, 1024, 64, BLACK);
-    draw_text(
+fn draw_rectangle_header(d: &mut impl RaylibDraw, arrays: bool, count: usize) {
+    d.draw_rectangle(0, 0, 1024, 64, BLACK);
+    d.draw_text(
         &format!(
             "{} | {count} sprites | 34 layers",
             if arrays {
@@ -81,12 +85,12 @@ fn draw_rectangle_header(arrays: bool, count: usize) {
         22,
         RAYWHITE,
     );
-    draw_text(
+    d.draw_text(
         "SPACE: switch  |  UP/DOWN: +/- 5000  |  ESC: close",
         16,
         38,
         18,
         LIGHTGRAY,
     );
-    draw_fps(910, 10);
+    d.draw_fps(910, 10);
 }

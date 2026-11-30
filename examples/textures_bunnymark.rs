@@ -1,13 +1,11 @@
 use raylib::core::{
-    begin_drawing, clear_background, close_window, end_drawing, get_frame_time, get_mouse_position,
-    get_random_value, get_screen_height, get_screen_width, get_touch_point_count, init_window,
-    is_key_pressed, is_mouse_button_down, set_target_fps,
+    get_frame_time, get_mouse_position, get_random_value, get_screen_height, get_screen_width,
+    get_touch_point_count, is_key_pressed, is_mouse_button_down, set_target_fps,
 };
+use raylib::handle::{RaylibBuilder, RaylibDraw};
 use raylib::rcolors::{BLACK, GREEN, MAROON, RAYWHITE};
 use raylib::sdl::window_should_close;
-use raylib::shapes::draw_rectangle;
-use raylib::text::{draw_fps, draw_text};
-use raylib::textures::{draw_texture, load_texture};
+use raylib::textures::load_texture;
 use raylib::types::{Color, KeyboardKey, MouseButton, Texture2D, Vector2};
 
 // This is the maximum amount of elements (quads) per batch
@@ -28,11 +26,10 @@ fn main() {
     let screen_width: i32 = 800;
     let screen_height: i32 = 450;
 
-    init_window(
-        screen_width,
-        screen_height,
-        "raylib [textures] example - bunnymark",
-    );
+    let mut rl = RaylibBuilder::default()
+        .size(screen_width, screen_height)
+        .title("raylib [textures] example - bunnymark")
+        .build();
 
     // Load bunny texture (support both local desktop path and Android APK assets)
     let mut tex_bunny: Texture2D = load_texture("resources/raybunny.png");
@@ -91,12 +88,12 @@ fn main() {
         // Draw
         // NOTE: When the internal batch buffer limit is reached (MAX_BATCH_ELEMENTS) a draw call is
         // launched and the buffer starts filling again; pushing past it costs a stall per frame.
-        begin_drawing();
+        let mut d = rl.begin_drawing();
 
-        clear_background(RAYWHITE);
+        d.clear_background(RAYWHITE);
 
         for bunny in &bunnies {
-            draw_texture(
+            d.draw_texture(
                 &tex_bunny,
                 bunny.position.x as i32,
                 bunny.position.y as i32,
@@ -104,15 +101,15 @@ fn main() {
             );
         }
 
-        draw_rectangle(0, 0, get_screen_width(), 40, BLACK);
-        draw_text(
+        d.draw_rectangle(0, 0, get_screen_width(), 40, BLACK);
+        d.draw_text(
             &format!("bunnies: {}", bunnies.len() as i32),
             120,
             10,
             20,
             GREEN,
         );
-        draw_text(
+        d.draw_text(
             &format!(
                 "batched draw calls!: {}",
                 1 + bunnies.len() as i32 / MAX_BATCH_ELEMENTS
@@ -123,13 +120,9 @@ fn main() {
             MAROON,
         );
 
-        draw_fps(10, 10);
-
-        end_drawing();
-    }
+        d.draw_fps(10, 10);
+    } // end_drawing runs here
 
     // De-Initialization
     tex_bunny.unload_texture(); // Unload bunny texture
-
-    close_window(); // Close window and OpenGL context
 }

@@ -1,11 +1,10 @@
 use raylib::core::{
-    begin_drawing, begin_shader_mode, clear_background, close_window, end_drawing, end_shader_mode,
-    get_frame_time, get_screen_height, get_screen_width, init_window,
-    load_shader, set_target_fps,
+    get_frame_time, get_screen_height, get_screen_width, load_shader, set_target_fps,
 };
+use raylib::handle::{RaylibBuilder, RaylibDraw, RaylibShaderModeExt};
 use raylib::rcolors::{RAYWHITE, WHITE};
 use raylib::sdl::window_should_close;
-use raylib::textures::{draw_texture, load_texture};
+use raylib::textures::load_texture;
 use raylib::types::ShaderUniformDataType;
 
 #[cfg(target_os = "android")]
@@ -20,11 +19,10 @@ fn main() {
     let screen_width: i32 = 800;
     let screen_height: i32 = 450;
 
-    init_window(
-        screen_width,
-        screen_height,
-        "raylib [shaders] example - texture waves",
-    );
+    let mut rl = RaylibBuilder::default()
+        .size(screen_width, screen_height)
+        .title("raylib [shaders] example - texture waves")
+        .build();
 
     // Load texture to apply shaders
     let mut texture = load_texture("resources/space.png");
@@ -107,23 +105,18 @@ fn main() {
         );
 
         // Draw
-        begin_drawing();
+        let mut d = rl.begin_drawing();
 
-        clear_background(RAYWHITE);
+        d.clear_background(RAYWHITE);
 
-        begin_shader_mode(&mut shader);
-
-        draw_texture(&texture, 0, 0, WHITE);
-        draw_texture(&texture, texture.width, 0, WHITE);
-
-        end_shader_mode();
-
-        end_drawing();
-    }
+        {
+            let mut d = d.begin_shader_mode(&mut shader);
+            d.draw_texture(&texture, 0, 0, WHITE);
+            d.draw_texture(&texture, texture.width, 0, WHITE);
+        } // end_shader_mode runs here
+    } // end_drawing runs here
 
     // De-Initialization
     shader.unload_shader();
     texture.unload_texture();
-
-    close_window();
 }
