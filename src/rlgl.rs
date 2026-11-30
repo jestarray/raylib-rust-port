@@ -4247,6 +4247,37 @@ void main()                        \n\
     #[cfg(not(any(feature = "GRAPHICS_API_OPENGL_33", feature = "GRAPHICS_API_OPENGL_ES2", feature = "GRAPHICS_API_OPENGL_ES3")))]
     let defaultFShaderCode = c"";
 
+    // Fragment shader used for texture arrays, defined in full so the flat layer
+    // varying and the sampler2DArray type are visible where the shader is declared
+    #[cfg(feature = "GRAPHICS_API_OPENGL_33")]
+    let defaultArrayFShaderCode = c"#version 330       \n\
+flat in float fragLayer;           \n\
+in vec2 fragTexCoord;              \n\
+in vec4 fragColor;                 \n\
+out vec4 finalColor;               \n\
+uniform highp sampler2DArray texture0; \n\
+uniform vec4 colDiffuse;           \n\
+void main()                        \n\
+{                                  \n\
+    vec4 texelColor = texture(texture0, vec3(fragTexCoord, fragLayer)); \n\
+    finalColor = texelColor*colDiffuse*fragColor;        \n\
+}                                  \n";
+
+    #[cfg(all(feature = "GRAPHICS_API_OPENGL_ES3", not(feature = "GRAPHICS_API_OPENGL_33")))]
+    let defaultArrayFShaderCode = c"#version 300 es                    \n\
+precision mediump float;           \n\
+flat in float fragLayer;           \n\
+in vec2 fragTexCoord;              \n\
+in vec4 fragColor;                 \n\
+out vec4 finalColor;               \n\
+uniform highp sampler2DArray texture0; \n\
+uniform vec4 colDiffuse;           \n\
+void main()                        \n\
+{                                  \n\
+    vec4 texelColor = texture(texture0, vec3(fragTexCoord, fragLayer)); \n\
+    finalColor = texelColor*colDiffuse*fragColor;        \n\
+}                                  \n";
+
     // NOTE: Compiled vertex/fragment shaders are not deleted,
     // they are kept for re-use as default shaders in case some shader loading fails
     RLGL.State.defaultVShaderId = rlLoadShader(defaultVShaderCode.as_ptr(), gl::VERTEX_SHADER as i32);     // Compile default vertex shader
@@ -4270,12 +4301,7 @@ void main()                        \n\
     }
     else { warn!("SHADER: [ID {}] Failed to load default shader", RLGL.State.defaultShaderId); }
     if rlIsTextureArraySupported() {
-        let code = defaultFShaderCode.to_string_lossy()
-            .replace("in vec2 fragTexCoord;", "flat in float fragLayer;\nin vec2 fragTexCoord;")
-            .replace("sampler2D texture0", "highp sampler2DArray texture0")
-            .replace("texture(texture0, fragTexCoord)", "texture(texture0, vec3(fragTexCoord, fragLayer))");
-        let code = CString::new(code).unwrap();
-        let fragment = rlLoadShader(code.as_ptr(), gl::FRAGMENT_SHADER as i32);
+        let fragment = rlLoadShader(defaultArrayFShaderCode.as_ptr(), gl::FRAGMENT_SHADER as i32);
         RLGL.State.defaultArrayShaderId = rlLoadShaderProgramEx(RLGL.State.defaultVShaderId, fragment);
         gl::DeleteShader(fragment);
         RLGL.State.defaultArrayShaderLocs = RLGL.State.defaultShaderLocs.clone();
