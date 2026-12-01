@@ -27,7 +27,7 @@ The implementation modules retain raylib's C-style names and much of its structu
 - `rcore`, `rsdl`, `rshapes`, `rtext`, and `rtextures` are private implementation modules. Preserve that boundary when adding APIs; expose the safe wrapper or type method through the existing public modules.
 - `src/safe/handle.rs` contains `RaylibBuilder`, `RaylibHandle`, the `RaylibDraw` trait, and guards that pair drawing/render-mode begin and end calls through `Drop`. Extend the applicable trait or guard when adding an operation to this interface.
 - `src/rlgl.rs` is the public low-level rendering layer and still exposes C-style functions, including unsafe operations. It has no corresponding safe wrapper module. `src/rcamera.rs`, `src/math.rs`, `src/rcolors.rs`, `src/rmodels.rs`, and `src/types.rs` are also public modules with their own existing conventions.
-- `examples/` demonstrates the public API; `resources/` contains example textures and shaders. Keep examples synchronized with public API changes.
+- Examples live in the standalone `raylib-examples` crate (path dependency on this library): `raylib-examples/examples/` demonstrates the public API and `raylib-examples/resources/` contains example textures and shaders. Keep them synchronized with public API changes. Reference PNGs for screenshot verification live in `raylib-examples/reference_images/`; the upstream C sources are not vendored.
 
 ## Implementation conventions
 
@@ -59,16 +59,18 @@ The implementation modules retain raylib's C-style names and much of its structu
 
 ## Build and validation
 
-Run commands from the repository root:
+Run library/test commands from the repository root and example commands inside
+`raylib-examples`:
 
 ```text
 cargo check --all-targets --locked
 cargo test --locked
-cargo run --example texture_demo
+cargo check --examples --locked      # run inside raylib-examples
+cargo run --example texture_demo     # run inside raylib-examples
 ```
 
-- `cargo check --all-targets --locked` checks the library, integration tests, and examples without opening a graphics window. `cargo test --locked` runs unit, integration, and documentation tests. Run the relevant tests for a code change and include example compilation when public APIs change.
-- Examples are interactive and generally need a working SDL3/OpenGL environment. Run them from the root so relative `resources/...` paths resolve. Use a relevant example for visual verification of rendering changes, and report if the environment prevents that check.
+- `cargo check --all-targets --locked` (repository root) checks the library and integration tests without opening a graphics window; `cargo check --examples --locked` in `raylib-examples` checks the example targets. `cargo test --locked` runs unit, integration, and documentation tests. Run the relevant tests for a code change and include example compilation when public APIs change.
+- Examples are interactive and generally need a working SDL3/OpenGL environment. Run them from `raylib-examples` so relative `resources/...` paths resolve. Use a relevant example for visual verification of rendering changes, and report if the environment prevents that check.
 - Focused integration tests are `cargo test --test type_methods`, `cargo test --test safety_regressions`, and `cargo test --test matrix_glam_compat`. File-dialog callback tests in `tests/support/file_dialog.rs` are included as unit tests by `src/safe/sdl.rs`, so run them through `cargo test --lib`.
 - Prefer tests that verify observable behavior, safety boundaries, or raylib compatibility. Keep ordinary automated tests independent of a live graphics context; preserve tests that reject invalid input before GL is called. Tests needing private implementation details belong in crate-internal test modules.
 - Features use the uppercase names in `Cargo.toml`, with a few exceptions such as `serde`. Defaults enable `DESKTOP_DEFAULTS`, including desktop OpenGL 3.3. Desktop OpenGL and OpenGL ES are mutually exclusive, so **do not use `--all-features` as a validation command**. Use `--no-default-features` when selecting an ES configuration, and check affected feature combinations explicitly.

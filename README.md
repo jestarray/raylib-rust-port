@@ -7,7 +7,12 @@ Raylib ported to rust!
 - Requires Opengl3.3 and Opengles2/3(es3 is a superset of es2 so you can't support just es3). No software rendering
 
 ## running examples:
+
+The examples live in a standalone `raylib-examples` crate that depends on this
+library by path (`raylib = { package = "raylib-rs", path = ".." }`):
+
 ```
+cd raylib-examples
 cargo run --example texture_demo
 ```
 
@@ -23,8 +28,8 @@ use raylib::{textures, types::{Color, TextureKind}};
 // Open the window/context first. All files must decode to matching dimensions,
 // pixel formats and mipmap counts.
 let mut floors = textures::load_texture_array(&[
-    "resources/floors/floors_16.png",
-    "resources/floors/floors_17.png",
+    "raylib-examples/resources/floors/floors_16.png",
+    "raylib-examples/resources/floors/floors_17.png",
 ]);
 assert_eq!(floors.kind, TextureKind::Texture2DArray { slices: 2 });
 // Between begin_drawing() and end_drawing():
@@ -53,9 +58,10 @@ Updates and texture state changes flush queued drawing before changing the resou
 Mipmap generation retains the slice count; update base pixels before regenerating
 mipmaps if mipmapped sampling should reflect the update.
 
-Run from the repository root:
+Run from the `raylib-examples` directory:
 
 ```text
+cd raylib-examples
 cargo run --example texture_array_floors
 cargo run --example texture_array_batching
 ```
@@ -67,12 +73,16 @@ count. Both explicitly convert the mixed grayscale/RGB/RGBA floor PNGs to RGBA
 before creating the full array. The gallery also loads a matching grayscale subset
 through the path API. The source PNGs remain unchanged.
 
-For finite runs and GPU validation:
+For finite runs and GPU validation (example commands run from `raylib-examples`;
+the test runs from the repository root):
 
 ```text
+cd raylib-examples
 cargo run --example texture_array_floors -- --frames=3 --screenshot=target/texture-array-floors.png
 cargo run --example texture_array_batching -- --frames=3
 cargo run --example texture_array_batching -- --frames=3 --2d
+
+cd ..
 cargo test --test texture_array_gpu -- --ignored
 ```
 
