@@ -99,6 +99,66 @@ impl Color {
     pub fn fade(self, alpha: f32) -> Self {
         Fade(self, alpha)
     }
+
+    /// `hue` is in degrees, `saturation` and `value` are in the 0.0..=1.0 range.
+    #[must_use]
+    pub fn from_hsv(hue: f32, saturation: f32, value: f32) -> Self {
+        // Red component
+        let mut red = value*(1.0f32 - saturation);
+        // Green component
+        let mut green = value*(1.0f32 - saturation);
+        // Blue component
+        let mut blue = value*(1.0f32 - saturation);
+
+        if saturation == 0.0f32
+        {
+            // Achromatic (gray)
+            return Self {
+                r: (red*255.0f32) as u8,
+                g: (green*255.0f32) as u8,
+                b: (blue*255.0f32) as u8,
+                a: 255,
+            };
+        }
+
+        let hue = hue/60.0f32;
+        let i = hue.floor() as i32;
+        let f = hue - i as f32;
+        let p = value*(1.0f32 - saturation);
+        let q = value*(1.0f32 - saturation*f);
+        let t = value*(1.0f32 - saturation*(1.0f32 - f));
+
+        match i {
+            0 => { red = value; green = t; blue = p; }
+            1 => { red = q; green = value; blue = p; }
+            2 => { red = p; green = value; blue = t; }
+            3 => { red = p; green = q; blue = value; }
+            4 => { red = t; green = p; blue = value; }
+            5 => { red = value; green = p; blue = q; }
+            _ => {}
+        }
+
+        Self {
+            r: (red*255.0f32) as u8,
+            g: (green*255.0f32) as u8,
+            b: (blue*255.0f32) as u8,
+            a: 255,
+        }
+    }
+
+    #[must_use]
+    pub fn lerp(self, other: Self, factor: f32) -> Self {
+        fn lerp_channel(start: u8, end: u8, factor: f32) -> u8 {
+            (start as f32 + (end as i32 - start as i32) as f32*factor) as u8
+        }
+
+        Self {
+            r: lerp_channel(self.r, other.r, factor),
+            g: lerp_channel(self.g, other.g, factor),
+            b: lerp_channel(self.b, other.b, factor),
+            a: lerp_channel(self.a, other.a, factor),
+        }
+    }
 }
 
 #[inline(always)]
@@ -776,6 +836,14 @@ impl Camera3D {
     #[must_use]
     pub fn get_world_to_screen_ex(self, position: Vector3, width: i32, height: i32) -> Vector2 {
         unsafe { GetWorldToScreenEx(position, self, width, height) }
+    }
+
+    /// Updates this camera using raylib's built-in camera controls.
+    ///
+    /// This reads process-global mouse and keyboard state, so it must be called
+    /// from the main thread while a raylib window is active.
+    pub fn update(&mut self, mode: CameraMode) {
+        unsafe { crate::rcamera::UpdateCamera(self, mode as i32) }
     }
 }
 
