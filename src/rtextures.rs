@@ -368,7 +368,7 @@ pub fn LoadTextureFromImage(image: &Image) -> Texture {
         warn!("IMAGE: Data is not valid to load texture");
         let width = if image.width > 0 { image.width } else { unsafe { MISSING_TEXTURE.width } };
         let height = if image.height > 0 { image.height } else { unsafe { MISSING_TEXTURE.height } };
-        return unsafe { Texture { kind: TextureKind::Texture2D, id: MISSING_TEXTURE.id, width, height, mipmaps: 1, format: 7 } };
+        return unsafe { MISSING_TEXTURE };
     }
     unsafe {
         let id = rlLoadTexture(
@@ -444,8 +444,7 @@ fn TextureUpdateValid(texture: Texture, layer: Option<i32>, rec: Rectangle, pixe
         return false;
     }
     let coords = [rec.x, rec.y, rec.width, rec.height];
-    if coords.iter().any(|v| !v.is_finite() || v.fract() != 0.0)
-        || rec.x < 0.0 || rec.y < 0.0 || rec.width <= 0.0 || rec.height <= 0.0
+    if  rec.x < 0.0 || rec.y < 0.0 || rec.width <= 0.0 || rec.height <= 0.0
         || rec.x as f64 + rec.width as f64 > texture.width as f64
         || rec.y as f64 + rec.height as f64 > texture.height as f64 {
         return false;
@@ -790,7 +789,6 @@ pub fn DrawTexturePro(
 fn DrawTextureProLayer(texture: &Texture, layer: Option<i32>, source: Rectangle, dest: Rectangle,
     origin: Vector2, rotation: f32, tint: Color)
 {
-    if !TextureDrawValid(texture, layer) { return; }
     if texture.id == 0 {
         return;
     }
@@ -895,7 +893,6 @@ pub unsafe fn DrawTextureNPatch(
 unsafe fn DrawTextureNPatchLayer(texture: &Texture, layer: Option<i32>, n_patch_info: NPatchInfo,
     dest: Rectangle, origin: Vector2, rotation: f32, tint: Color)
 {
-    if !TextureDrawValid(texture, layer) { return; }
     if texture.id > 0 {
         let width = texture.width as f32;
         let height = texture.height as f32;

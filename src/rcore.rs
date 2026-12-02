@@ -1269,7 +1269,7 @@ pub unsafe fn SetShaderValueMatrix(shader: Shader, locIndex: i32, mat: Matrix)
 // Set shader uniform value for texture
 pub unsafe fn SetShaderValueTexture(shader: Shader, locIndex: i32, texture: Texture2D)
 {
-    if (locIndex > -1) && crate::rtextures::IsTextureValid(texture)
+    if (locIndex > -1)
     {
         rlEnableShader(shader.id);
         crate::rlgl::rlSetUniformSamplerTarget(locIndex, texture.id, crate::rtextures::TextureTarget(texture));

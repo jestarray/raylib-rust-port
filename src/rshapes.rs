@@ -48,7 +48,6 @@ const RAD2DEG: f32 = 180.0 / PI;
 // defining a font char white rectangle would allow drawing everything in a single draw call
 pub unsafe fn SetShapesTexture(texture: Texture2D, rec: Rectangle)
 {
-    if texture.kind != TextureKind::Texture2D { return; }
     // Reset texture to default pixel if required
     // WARNING: Shapes texture should be probably better validated,
     // it can break the rendering of all shapes if misused

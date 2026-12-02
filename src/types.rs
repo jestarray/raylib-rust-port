@@ -553,6 +553,7 @@ pub struct Texture {
     pub width: i32,
     pub height: i32,
     pub mipmaps: i32,
+    /// [`PixelFormat`]
     pub format: i32,
     pub kind: TextureKind,
 }

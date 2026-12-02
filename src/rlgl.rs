@@ -352,7 +352,8 @@ pub struct rlDrawCall {
     pub vertexAlignment: i32, // Number of vertex required for index alignment (LINES, TRIANGLES)
     //unsigned int vaoId;       // Vertex array id to be used on the draw -> Using RLGL.currentBatch->vertexBuffer.vaoId
     //unsigned int shaderId;    // Shader id to be used on the draw -> Using RLGL.currentShaderId
-    pub textureTarget: u32, // GL_TEXTURE_2D or GL_TEXTURE_2D_ARRAY
+    /// GL_TEXTURE_2D or GL_TEXTURE_2D_ARRAY
+    pub textureTarget: u32,
     pub textureId: i32, // Texture id to be used on the draw -> Use to create new draw call if changes
 
                         //Matrix projection;        // Projection matrix for this draw -> Using RLGL.projection by default
@@ -363,9 +364,7 @@ pub struct rlDrawCall {
 pub struct rlRenderBatch {
     pub bufferCount: i32,
     pub currentBuffer: i32,
-    //pub vertexBuffer: *mut rlVertexBuffer,
     pub vertexBuffer: Vec<rlVertexBuffer>,
-    //pub draws: *mut rlDrawCall,
     pub draws: Vec<rlDrawCall>,
     pub drawCounter: i32,
     pub currentDepth: f32,
@@ -397,6 +396,7 @@ pub struct rlglState {
     pub vertexCounter: i32,
     pub texcoordx: f32,
     pub texcoordy: f32,
+    /// the texture array slice
     pub texcoordz: f32,
     pub normalx: f32,
     pub normaly: f32,
@@ -415,6 +415,7 @@ pub struct rlglState {
     pub stack: [Matrix; RL_MAX_MATRIX_STACK_SIZE],
     pub stackCounter: i32,
 
+    /// GL_TEXTURE_2D or GL_TEXTURE_2D_ARRAY
     pub currentTextureTarget: u32,
     pub currentTextureId: u32,
     pub defaultTextureId: u32,
@@ -943,7 +944,6 @@ pub const fn rlIsTextureArraySupported() -> bool
 
 pub unsafe fn rlSetTextureArray(id: u32)
 {
-    if !rlIsTextureArraySupported() { warn!("GL: Texture arrays require OpenGL 3.3 or ES3"); return; }
     rlSetTextureTarget(id, gl::TEXTURE_2D_ARRAY);
 }
 
@@ -985,11 +985,11 @@ pub unsafe fn rlDisableTexture()
 
 pub unsafe fn rlEnableTextureArray(id: u32)
 {
-    if rlIsTextureArraySupported() { gl::BindTexture(gl::TEXTURE_2D_ARRAY, id); }
+    gl::BindTexture(gl::TEXTURE_2D_ARRAY, id);
 }
 pub unsafe fn rlDisableTextureArray()
 {
-    if rlIsTextureArraySupported() { gl::BindTexture(gl::TEXTURE_2D_ARRAY, 0); }
+    gl::BindTexture(gl::TEXTURE_2D_ARRAY, 0);
 }
 
 // Enable texture cubemap
@@ -1017,7 +1017,6 @@ pub unsafe fn rlTextureParametersArray(id: u32, param: i32, value: i32)
 
 pub unsafe fn rlTextureParametersTarget(target: u32, id: u32, param: i32, value: i32)
 {
-    if !IS_GPU_READY || id == 0 || (target == gl::TEXTURE_2D_ARRAY && !rlIsTextureArraySupported()) { return; }
     rlFlushTextureCommands();
     gl::BindTexture(target, id);
 
@@ -2080,7 +2079,7 @@ pub unsafe fn rlDrawRenderBatch(batch: *mut rlRenderBatch)
     // Update batch vertex buffers
     //------------------------------------------------------------------------------------------------------------
     // NOTE: If there is not vertex data, buffers doesn't need to be updated (vertexCount > 0)
-    if RLGL.State.vertexCounter > 0 && IS_GPU_READY
+    if RLGL.State.vertexCounter > 0 
     {
         let vertexBuffer = &batch.vertexBuffer[batch.currentBuffer as usize];
         // Activate elements VAO
@@ -2142,7 +2141,7 @@ pub unsafe fn rlDrawRenderBatch(batch: *mut rlRenderBatch)
         }
 
         // Draw buffers
-        if RLGL.State.vertexCounter > 0 && IS_GPU_READY
+        if RLGL.State.vertexCounter > 0 
         {
             // Set current shader and upload current MVP matrix
             gl::UseProgram(RLGL.State.currentShaderId);
@@ -2271,9 +2270,9 @@ pub unsafe fn rlDrawRenderBatch(batch: *mut rlRenderBatch)
             if rlIsTextureArraySupported() { gl::BindTexture(gl::TEXTURE_2D_ARRAY, 0); }
         }
 
-        if IS_GPU_READY && RLGL.ExtSupported.vao { gl::BindVertexArray(0); } // Unbind VAO
+        if RLGL.ExtSupported.vao { gl::BindVertexArray(0); } // Unbind VAO
 
-        if IS_GPU_READY { gl::UseProgram(0); }    // Unbind shader program
+        gl::UseProgram(0);    // Unbind shader program
     }
 
     // Restore viewport to default measures
@@ -2777,7 +2776,6 @@ pub unsafe fn rlLoadTextureCubemap(data: *const c_void, size: i32, format: i32, 
 // WARNING: Not possible to know safely if internal texture format is the expected one...
 pub unsafe fn rlUpdateTexture(id: u32, offsetX: i32, offsetY: i32, width: i32, height: i32, format: i32, data: *const c_void)
 {
-    if !IS_GPU_READY || id == 0 { return; }
     rlFlushTextureCommands();
     gl::BindTexture(gl::TEXTURE_2D, id);
 
@@ -2921,7 +2919,6 @@ pub unsafe fn rlGetGlTextureFormats(format: i32, glInternalFormat: *mut u32, glF
 // Unload texture from GPU memory
 pub unsafe fn rlUnloadTexture(id: u32)
 {
-    if id == 0 || !IS_GPU_READY { return; }
     rlFlushTextureCommands();
     gl::DeleteTextures(1, &id);
 }

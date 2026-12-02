@@ -773,8 +773,7 @@ pub fn SetTextLineSpacing(spacing: i32) {
 // Validate the metrics and vector lengths before indexing glyph data.
 // As in the C version, the GPU texture is not checked here.
 pub fn IsFontValid(font: &Font) -> bool {
-    font.texture.kind == TextureKind::Texture2D
-        && font.baseSize > 0
+    font.baseSize > 0
         && font.glyphCount > 0
         && font.recs.len() >= font.glyphCount as usize
         && font.glyphs.len() >= font.glyphCount as usize
