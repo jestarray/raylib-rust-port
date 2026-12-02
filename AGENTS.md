@@ -7,7 +7,6 @@ This file applies to the entire repository.
 - This is a Rust port of raylib's implementation, not a wrapper around the native raylib C library. The Cargo package is `raylib-rs`; the library and imports are named `raylib`. It uses Rust edition 2024 and produces `rlib` and `cdylib` artifacts.
 - SDL3 is the platform backend. Rendering targets modern OpenGL and OpenGL ES; legacy OpenGL and software rendering are outside the current scope.
 - The port is incomplete. `src/rmodels.rs` currently contains a small set of drawing helpers; a feature name in `Cargo.toml` does not by itself mean the corresponding raylib subsystem is fully implemented.
-- Read `README.md` for basic usage and `PORTING_RAYLIB.md` for porting background and intentional differences. The latter includes historical stripping instructions and TODOs; check the current Rust implementation before treating those notes as current behavior.
 
 ## Code layout and API placement
 
