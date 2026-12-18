@@ -18,12 +18,13 @@ use crate::rlgl::{
     rlBegin, rlColor4ub, rlEnd, rlGetMatrixTransform, rlNormal3f, rlSetTexture, rlTexCoord2f,
     rlVertex2f, RL_LINES, RL_QUADS, RL_TRIANGLES,
 };
-use crate::types::{Color, Rectangle, Texture2D, Vector2};
+use crate::types::{Color, Rectangle, Texture2D, TextureKind, Vector2};
 use std::f32::consts::PI;
 const DEG2RAD: f32 = PI / 180.0;
 const SMOOTH_CIRCLE_ERROR_RATE: f32 = 0.5;
 const SPLINE_SEGMENT_DIVISIONS: i32 = 24;
 pub static mut texShapes: Texture2D = Texture2D {
+    kind: TextureKind::Texture2D,
     id: 1,
     width: 1,
     height: 1,
@@ -52,7 +53,7 @@ pub unsafe fn SetShapesTexture(texture: Texture2D, rec: Rectangle)
     // it can break the rendering of all shapes if misused
     if (texture.id == 0) || (rec.width == 0.0) || (rec.height == 0.0)
     {
-        texShapes = Texture2D { id: 1, width: 1, height: 1, mipmaps: 1, format: 7 };
+        texShapes = Texture2D { kind: TextureKind::Texture2D, id: 1, width: 1, height: 1, mipmaps: 1, format: 7 };
         texShapesRec = Rectangle { x: 0.0, y: 0.0, width: 1.0, height: 1.0 };
     }
     else

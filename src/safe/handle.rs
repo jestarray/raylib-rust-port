@@ -2,11 +2,11 @@ use std::marker::PhantomData;
 
 use crate::{
     core::{
-        begin_blend_mode, begin_drawing, begin_mode_2d, begin_scissor_mode, begin_shader_mode,
-        begin_texture_mode, begin_vr_stereo_mode, clear_background, close_window,
-        disable_event_waiting, enable_event_waiting, end_blend_mode, end_drawing, end_mode_2d,
-        end_scissor_mode, end_shader_mode, end_texture_mode, end_vr_stereo_mode, init_window,
-        is_window_ready, set_config_flags,
+        begin_blend_mode, begin_drawing, begin_mode_2d, begin_mode_3d, begin_scissor_mode,
+        begin_shader_mode, begin_texture_mode, begin_vr_stereo_mode, clear_background,
+        close_window, disable_event_waiting, enable_event_waiting, end_blend_mode, end_drawing,
+        end_mode_2d, end_mode_3d, end_scissor_mode, end_shader_mode, end_texture_mode,
+        end_vr_stereo_mode, init_window, is_window_ready, set_config_flags,
     },
     shapes::{
         draw_circle, draw_circle_gradient, draw_circle_lines, draw_circle_lines_v,
@@ -28,11 +28,12 @@ use crate::{
     text::{draw_fps, draw_text, draw_text_codepoint, draw_text_ex, draw_text_pro},
     textures::{
         draw_texture, draw_texture_ex, draw_texture_n_patch, draw_texture_pro, draw_texture_rec,
-        draw_texture_v,
+        draw_texture_v, draw_texture_array, draw_texture_array_v, draw_texture_array_ex,
+        draw_texture_array_rec, draw_texture_array_pro, draw_texture_array_n_patch,
     },
     types::{
-        BlendMode, Camera2D, Color, ConfigFlags::*, Font, NPatchInfo, Rectangle, RenderTexture2D,
-        Shader, Texture, Texture2D, TraceLogLevel, Vector2, VrStereoConfig,
+        BlendMode, Camera, Camera2D, Color, ConfigFlags::*, Font, NPatchInfo, Rectangle,
+        RenderTexture2D, Shader, Texture, Texture2D, TraceLogLevel, Vector2, VrStereoConfig,
     },
 };
 
@@ -501,6 +502,21 @@ pub trait RaylibDraw {
     #[inline]
     fn draw_texture_n_patch(&mut self, texture: &Texture, n_patch_info: NPatchInfo, dest: Rectangle, origin: Vector2, rotation: f32, tint: Color) { draw_texture_n_patch(texture, n_patch_info, dest, origin, rotation, tint); }
 
+    /// Draw a slice of an array texture. The layer is zero-based.
+    #[inline]
+    fn draw_texture_array(&mut self, texture: &Texture, layer: i32, pos_x: i32, pos_y: i32, tint: Color) { draw_texture_array(texture, layer, pos_x, pos_y, tint); }
+    #[inline]
+    fn draw_texture_array_v(&mut self, texture: &Texture, layer: i32, pos: Vector2, tint: Color) { draw_texture_array_v(texture, layer, pos, tint); }
+    #[inline]
+    fn draw_texture_array_ex(&mut self, texture: &Texture, layer: i32, position: Vector2, rotation: f32, scale: f32, tint: Color) { draw_texture_array_ex(texture, layer, position, rotation, scale, tint); }
+    #[inline]
+    fn draw_texture_array_rec(&mut self, texture: &Texture, layer: i32, source: impl Into<Rectangle>, position: Vector2, tint: Color) { draw_texture_array_rec(texture, layer, source.into(), position, tint); }
+    #[inline]
+    fn draw_texture_array_pro(&mut self, texture: &Texture, layer: i32, source: impl Into<Rectangle>, dest: impl Into<Rectangle>, origin: Vector2, rotation: f32, tint: Color) { draw_texture_array_pro(texture, layer, source.into(), dest.into(), origin, rotation, tint); }
+    #[inline]
+    fn draw_texture_array_n_patch(&mut self, texture: &Texture, layer: i32, info: NPatchInfo, dest: Rectangle, origin: Vector2, rotation: f32, tint: Color) { draw_texture_array_n_patch(texture, layer, info, dest, origin, rotation, tint); }
+
+
     #[inline]
     fn draw_fps(&mut self, pos_x: i32, pos_y: i32) { draw_fps(pos_x, pos_y); }
 
@@ -658,6 +674,40 @@ where
 }
 impl<D: RaylibDraw> RaylibMode2DExt for D {}
 impl<'a, T: 'a> RaylibDraw for RaylibMode2D<'a, T> {}
+
+pub struct RaylibMode3D<'a, T: 'a>(&'a mut T);
+impl<'a, T: 'a> Drop for RaylibMode3D<'a, T> {
+    fn drop(&mut self) {
+        end_mode_3d()
+    }
+}
+impl<'a, T: 'a> std::ops::Deref for RaylibMode3D<'a, T> {
+    type Target = T;
+
+    fn deref(&self) -> &Self::Target {
+        self.0
+    }
+}
+impl<'a, T: 'a> std::ops::DerefMut for RaylibMode3D<'a, T> {
+    fn deref_mut(&mut self) -> &mut T {
+        self.0
+    }
+}
+
+pub trait RaylibMode3DExt
+where
+    Self: Sized,
+{
+    #[allow(non_snake_case)]
+    #[inline]
+    #[must_use]
+    fn begin_mode3D(&mut self, camera: Camera) -> RaylibMode3D<'_, Self> {
+        begin_mode_3d(camera);
+        RaylibMode3D(self)
+    }
+}
+impl<D: RaylibDraw> RaylibMode3DExt for D {}
+impl<'a, T: 'a> RaylibDraw for RaylibMode3D<'a, T> {}
 
 pub struct RaylibShaderMode<'a, 'b, T: 'a>(&'a mut T, PhantomData<&'b mut Shader>);
 

@@ -329,7 +329,7 @@ pub struct rlVertexBuffer {
     pub elementCount: i32, // Number of elements in the buffer (QUADS)
 
     pub vertices: Vec<f32>, // Vertex position (XYZ - 3 components per vertex) (shader-location = 0)
-    pub texcoords: Vec<f32>, // Vertex texture coordinates (UV - 2 components per vertex) (shader-location = 1)
+    pub texcoords: Vec<f32>, // Vertex texture coordinates (UV + layer - 3 components per vertex) (shader-location = 1)
     pub normals: Vec<f32>,   // Vertex normal (XYZ - 3 components per vertex) (shader-location = 2)
     pub colors: Vec<u8>,     // Vertex colors (RGBA - 4 components per vertex) (shader-location = 3)
 
@@ -352,6 +352,8 @@ pub struct rlDrawCall {
     pub vertexAlignment: i32, // Number of vertex required for index alignment (LINES, TRIANGLES)
     //unsigned int vaoId;       // Vertex array id to be used on the draw -> Using RLGL.currentBatch->vertexBuffer.vaoId
     //unsigned int shaderId;    // Shader id to be used on the draw -> Using RLGL.currentShaderId
+    /// GL_TEXTURE_2D or GL_TEXTURE_2D_ARRAY
+    pub textureTarget: u32,
     pub textureId: i32, // Texture id to be used on the draw -> Use to create new draw call if changes
 
                         //Matrix projection;        // Projection matrix for this draw -> Using RLGL.projection by default
@@ -362,9 +364,7 @@ pub struct rlDrawCall {
 pub struct rlRenderBatch {
     pub bufferCount: i32,
     pub currentBuffer: i32,
-    //pub vertexBuffer: *mut rlVertexBuffer,
     pub vertexBuffer: Vec<rlVertexBuffer>,
-    //pub draws: *mut rlDrawCall,
     pub draws: Vec<rlDrawCall>,
     pub drawCounter: i32,
     pub currentDepth: f32,
@@ -396,6 +396,8 @@ pub struct rlglState {
     pub vertexCounter: i32,
     pub texcoordx: f32,
     pub texcoordy: f32,
+    /// the texture array slice
+    pub texcoordz: f32,
     pub normalx: f32,
     pub normaly: f32,
     pub normalz: f32,
@@ -413,11 +415,16 @@ pub struct rlglState {
     pub stack: [Matrix; RL_MAX_MATRIX_STACK_SIZE],
     pub stackCounter: i32,
 
+    /// GL_TEXTURE_2D or GL_TEXTURE_2D_ARRAY
+    pub currentTextureTarget: u32,
     pub currentTextureId: u32,
     pub defaultTextureId: u32,
+    pub activeTextureTarget: [u32; RL_DEFAULT_BATCH_MAX_TEXTURE_UNITS as usize],
     pub activeTextureId: [u32; RL_DEFAULT_BATCH_MAX_TEXTURE_UNITS as usize],
     pub defaultVShaderId: u32,
     pub defaultFShaderId: u32,
+    pub defaultArrayShaderId: u32,
+    pub defaultArrayShaderLocs: Vec<i32>,
     pub defaultShaderId: u32,
     pub defaultShaderLocs: Vec<i32>,
     pub currentShaderId: u32,
@@ -460,6 +467,7 @@ impl rlglState {
         vertexCounter: 0,
         texcoordx: 0.0,
         texcoordy: 0.0,
+        texcoordz: 0.0,
         normalx: 0.0,
         normaly: 0.0,
         normalz: 0.0,
@@ -477,11 +485,15 @@ impl rlglState {
         stack: [Matrix::ZERO; RL_MAX_MATRIX_STACK_SIZE],
         stackCounter: 0,
 
+        currentTextureTarget: gl::TEXTURE_2D,
         currentTextureId: 0,
         defaultTextureId: 0,
+        activeTextureTarget: [gl::TEXTURE_2D; RL_DEFAULT_BATCH_MAX_TEXTURE_UNITS as usize],
         activeTextureId: [0; RL_DEFAULT_BATCH_MAX_TEXTURE_UNITS as usize],
         defaultVShaderId: 0,
         defaultFShaderId: 0,
+        defaultArrayShaderId: 0,
+        defaultArrayShaderLocs: Vec::new(),
         defaultShaderId: 0,
         defaultShaderLocs: Vec::new(),
         currentShaderId: 0,
@@ -723,40 +735,34 @@ pub unsafe fn rlGetCullDistanceFar() -> f64
 // Initialize drawing mode (how to organize vertex)
 pub unsafe fn rlBegin(mode: i32)
 {
+    rlSetDrawState(mode, RLGL.State.currentTextureTarget, RLGL.State.currentTextureId);
+}
+
+// Primitive mode, target and object form the batch key; slice is vertex data.
+unsafe fn rlSetDrawState(mode: i32, target: u32, id: u32)
+{
     let batch = &mut *RLGL.currentBatch;
-    let drawIndex = (batch.drawCounter - 1) as usize;
-
-    // Draw mode can be RL_LINES, RL_TRIANGLES and RL_QUADS
-    // NOTE: In all three cases, vertex are accumulated over default internal vertex buffer
-    if batch.draws[drawIndex].mode != mode
-    {
-        if batch.draws[drawIndex].vertexCount > 0
-        {
-            // Make sure current RLGL.currentBatch->draws[i].vertexCount is aligned a multiple of 4,
-            // that way, following QUADS drawing will keep aligned with index processing
-            // It implies adding some extra alignment vertex at the end of the draw,
-            // those vertex are not processed but they are considered as an additional offset
-            // for the next set of vertex to be drawn
-            if batch.draws[drawIndex].mode == RL_LINES { batch.draws[drawIndex].vertexAlignment = if batch.draws[drawIndex].vertexCount < 4 { batch.draws[drawIndex].vertexCount } else { batch.draws[drawIndex].vertexCount%4 }; }
-            else if batch.draws[drawIndex].mode == RL_TRIANGLES { batch.draws[drawIndex].vertexAlignment = if batch.draws[drawIndex].vertexCount < 4 { 1 } else { 4 - (batch.draws[drawIndex].vertexCount%4) }; }
-            else { batch.draws[drawIndex].vertexAlignment = 0; }
-
-            let vertexAlignment = batch.draws[drawIndex].vertexAlignment;
-            if !rlCheckRenderBatchLimit(vertexAlignment)
-            {
-                RLGL.State.vertexCounter += vertexAlignment;
-                (*RLGL.currentBatch).drawCounter += 1;
-            }
+    let index = (batch.drawCounter - 1) as usize;
+    let draw = batch.draws[index];
+    if draw.mode == mode && draw.textureTarget == target && draw.textureId == id as i32 { return; }
+    if draw.vertexCount > 0 {
+        let alignment = match draw.mode {
+            RL_LINES | RL_TRIANGLES => (4 - draw.vertexCount%4)%4,
+            _ => 0,
+        };
+        batch.draws[index].vertexAlignment = alignment;
+        if !rlCheckRenderBatchLimit(alignment) {
+            RLGL.State.vertexCounter += alignment;
+            (*RLGL.currentBatch).drawCounter += 1;
         }
-
-        if (*RLGL.currentBatch).drawCounter >= RL_DEFAULT_BATCH_DRAWCALLS { rlDrawRenderBatch(RLGL.currentBatch); }
-
-        let batch = &mut *RLGL.currentBatch;
-        let drawIndex = (batch.drawCounter - 1) as usize;
-        batch.draws[drawIndex].mode = mode;
-        batch.draws[drawIndex].textureId = RLGL.State.currentTextureId as i32;
-        RLGL.State.currentTextureId = RLGL.State.defaultTextureId;
     }
+    if (*RLGL.currentBatch).drawCounter >= (*RLGL.currentBatch).draws.len() as i32 {
+        rlDrawRenderBatch(RLGL.currentBatch);
+    }
+    let batch = &mut *RLGL.currentBatch;
+    batch.draws[(batch.drawCounter - 1) as usize] = rlDrawCall {
+        mode, textureTarget: target, textureId: id as i32, ..Default::default()
+    };
 }
 
 // Finish vertex providing
@@ -819,8 +825,10 @@ pub unsafe fn rlVertex3f(x: f32, y: f32, z: f32)
     vertexBuffer.vertices[3*vertexCounter + 2] = tz;
 
     // Add current texcoord
-    vertexBuffer.texcoords[2*vertexCounter] = RLGL.State.texcoordx;
-    vertexBuffer.texcoords[2*vertexCounter + 1] = RLGL.State.texcoordy;
+    vertexBuffer.texcoords[3*vertexCounter] = RLGL.State.texcoordx;
+    vertexBuffer.texcoords[3*vertexCounter + 1] = RLGL.State.texcoordy;
+
+    vertexBuffer.texcoords[3*vertexCounter + 2] = RLGL.State.texcoordz;
 
     // Add current normal
     vertexBuffer.normals[3*vertexCounter] = RLGL.State.normalx;
@@ -853,6 +861,13 @@ pub unsafe fn rlVertex2i(x: i32, y: i32)
 // NOTE: Texture coordinates are limited to QUADS only
 pub unsafe fn rlTexCoord2f(x: f32, y: f32)
 {
+    rlTexCoord3f(x, y, 0.0);
+}
+
+/// Set UV and array slice for subsequent vertices. Slice changes do not split draws.
+pub unsafe fn rlTexCoord3f(x: f32, y: f32, layer: f32)
+{
+    RLGL.State.texcoordz = layer;
     RLGL.State.texcoordx = x;
     RLGL.State.texcoordy = y;
 }
@@ -918,57 +933,36 @@ pub unsafe fn rlColor3f(x: f32, y: f32, z: f32)
 // Set current texture to use
 pub unsafe fn rlSetTexture(id: u32)
 {
-    if id == 0
-    {
-        // NOTE: If quads batch limit is reached, force a draw call and next batch starts
-        let batch = &mut *RLGL.currentBatch;
-        if RLGL.State.vertexCounter >=
-            batch.vertexBuffer[batch.currentBuffer as usize].elementCount*4
-        {
-            rlDrawRenderBatch(RLGL.currentBatch);
-        }
-        RLGL.State.currentTextureId = RLGL.State.defaultTextureId;
+    rlSetTextureTarget(id, gl::TEXTURE_2D);
+}
+
+/// Whether the configured backend supports arrays. GPU operations also require a ready context.
+pub const fn rlIsTextureArraySupported() -> bool
+{
+    cfg!(any(feature = "GRAPHICS_API_OPENGL_33", feature = "GRAPHICS_API_OPENGL_ES3"))
+}
+
+pub unsafe fn rlSetTextureArray(id: u32)
+{
+    rlSetTextureTarget(id, gl::TEXTURE_2D_ARRAY);
+}
+
+unsafe fn rlSetTextureTarget(id: u32, target: u32)
+{
+    RLGL.State.currentTextureId = if id == 0 { RLGL.State.defaultTextureId } else { id };
+    RLGL.State.currentTextureTarget = if id == 0 { gl::TEXTURE_2D } else { target };
+    // Ending a sprite does not split the record. The next begin/texture selection does.
+    if id != 0 && !RLGL.currentBatch.is_null() {
+        let batch = &*RLGL.currentBatch;
+        let mode = batch.draws[(batch.drawCounter - 1) as usize].mode;
+        rlSetDrawState(mode, target, id);
     }
-    else
-    {
-        RLGL.State.currentTextureId = id;
-        let batch = &mut *RLGL.currentBatch;
-        let drawIndex = (batch.drawCounter - 1) as usize;
-        if batch.draws[drawIndex].textureId != id as i32
-        {
-            if batch.draws[drawIndex].vertexCount > 0
-            {
-                // Make sure current RLGL.currentBatch->draws[i].vertexCount is aligned a multiple of 4,
-                // that way, following QUADS drawing will keep aligned with index processing
-                // It implies adding some extra alignment vertex at the end of the draw,
-                // those vertex are not processed but they are considered as an additional offset
-                // for the next set of vertex to be drawn
-                if batch.draws[drawIndex].mode == RL_LINES { batch.draws[drawIndex].vertexAlignment = if batch.draws[drawIndex].vertexCount < 4 { batch.draws[drawIndex].vertexCount } else { batch.draws[drawIndex].vertexCount%4 }; }
-                else if batch.draws[drawIndex].mode == RL_TRIANGLES { batch.draws[drawIndex].vertexAlignment = if batch.draws[drawIndex].vertexCount < 4 { 1 } else { 4 - (batch.draws[drawIndex].vertexCount%4) }; }
-                else { batch.draws[drawIndex].vertexAlignment = 0; }
+}
 
-                let vertexAlignment = batch.draws[drawIndex].vertexAlignment;
-                if !rlCheckRenderBatchLimit(vertexAlignment)
-                {
-                    RLGL.State.vertexCounter += vertexAlignment;
-
-                    (*RLGL.currentBatch).drawCounter += 1;
-
-                    let batch = &mut *RLGL.currentBatch;
-                    let drawIndex = (batch.drawCounter - 1) as usize;
-                    batch.draws[drawIndex].mode = batch.draws[drawIndex - 1].mode;
-
-                }
-            }
-
-            if (*RLGL.currentBatch).drawCounter >= RL_DEFAULT_BATCH_DRAWCALLS { rlDrawRenderBatch(RLGL.currentBatch); }
-
-            let batch = &mut *RLGL.currentBatch;
-            let drawIndex = (batch.drawCounter - 1) as usize;
-            batch.draws[drawIndex].textureId = id as i32;
-            batch.draws[drawIndex].vertexCount = 0;
-        }
-    }
+// Resource mutations must finish queued draws before changing sampled data or state.
+unsafe fn rlFlushTextureCommands()
+{
+    if !RLGL.currentBatch.is_null() && RLGL.State.vertexCounter > 0 { rlDrawRenderBatch(RLGL.currentBatch); }
 }
 
 // Select and active a texture slot
@@ -989,6 +983,15 @@ pub unsafe fn rlDisableTexture()
     gl::BindTexture(gl::TEXTURE_2D, 0);
 }
 
+pub unsafe fn rlEnableTextureArray(id: u32)
+{
+    gl::BindTexture(gl::TEXTURE_2D_ARRAY, id);
+}
+pub unsafe fn rlDisableTextureArray()
+{
+    gl::BindTexture(gl::TEXTURE_2D_ARRAY, 0);
+}
+
 // Enable texture cubemap
 pub unsafe fn rlEnableTextureCubemap(id: u32)
 {
@@ -1004,7 +1007,18 @@ pub unsafe fn rlDisableTextureCubemap()
 // Set texture parameters (wrap mode/filter mode)
 pub unsafe fn rlTextureParameters(id: u32, param: i32, value: i32)
 {
-    gl::BindTexture(gl::TEXTURE_2D, id);
+    rlTextureParametersTarget(gl::TEXTURE_2D, id, param, value);
+}
+
+pub unsafe fn rlTextureParametersArray(id: u32, param: i32, value: i32)
+{
+    rlTextureParametersTarget(gl::TEXTURE_2D_ARRAY, id, param, value);
+}
+
+pub unsafe fn rlTextureParametersTarget(target: u32, id: u32, param: i32, value: i32)
+{
+    rlFlushTextureCommands();
+    gl::BindTexture(target, id);
 
     match param as u32
     {
@@ -1012,31 +1026,31 @@ pub unsafe fn rlTextureParameters(id: u32, param: i32, value: i32)
         {
             if value as u32 == RL_TEXTURE_WRAP_MIRROR_CLAMP
             {
-                if RLGL.ExtSupported.texMirrorClamp { gl::TexParameteri(gl::TEXTURE_2D, param as u32, value); }
+                if RLGL.ExtSupported.texMirrorClamp { gl::TexParameteri(target, param as u32, value); }
                 else { warn!("GL: Clamp mirror wrap mode not supported (GL_MIRROR_CLAMP_EXT)"); }
             }
-            else { gl::TexParameteri(gl::TEXTURE_2D, param as u32, value); }
+            else { gl::TexParameteri(target, param as u32, value); }
         },
-        RL_TEXTURE_MAG_FILTER | RL_TEXTURE_MIN_FILTER => gl::TexParameteri(gl::TEXTURE_2D, param as u32, value),
+        RL_TEXTURE_MAG_FILTER | RL_TEXTURE_MIN_FILTER => gl::TexParameteri(target, param as u32, value),
         RL_TEXTURE_FILTER_ANISOTROPIC =>
         {
             // Reset anisotropy filter, in case it was set
-            gl::TexParameterf(gl::TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, 1.0);
+            gl::TexParameterf(target, GL_TEXTURE_MAX_ANISOTROPY_EXT, 1.0);
 
-            if value as f32 <= RLGL.ExtSupported.maxAnisotropyLevel { gl::TexParameterf(gl::TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, value as f32); }
+            if value as f32 <= RLGL.ExtSupported.maxAnisotropyLevel { gl::TexParameterf(target, GL_TEXTURE_MAX_ANISOTROPY_EXT, value as f32); }
             else if RLGL.ExtSupported.maxAnisotropyLevel > 0.0
             {
                 warn!("GL: Maximum anisotropic filter level supported is {}X", RLGL.ExtSupported.maxAnisotropyLevel as i32);
-                gl::TexParameterf(gl::TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, value as f32);
+                gl::TexParameterf(target, GL_TEXTURE_MAX_ANISOTROPY_EXT, value as f32);
             }
             else { warn!("GL: Anisotropic filtering not supported"); }
         },
         #[cfg(feature = "GRAPHICS_API_OPENGL_33")]
-        RL_TEXTURE_MIPMAP_BIAS_RATIO => gl::TexParameterf(gl::TEXTURE_2D, gl::TEXTURE_LOD_BIAS, value as f32/100.0),
+        RL_TEXTURE_MIPMAP_BIAS_RATIO => gl::TexParameterf(target, gl::TEXTURE_LOD_BIAS, value as f32/100.0),
         _ => { }
     }
 
-    gl::BindTexture(gl::TEXTURE_2D, 0);
+    gl::BindTexture(target, 0);
 }
 
 // Set cubemap parameters (wrap mode/filter mode)
@@ -1907,7 +1921,7 @@ pub unsafe fn rlLoadRenderBatch(numBuffers: i32, bufferElements: i32) -> rlRende
         vertexBuffer.elementCount = bufferElements;
 
         vertexBuffer.vertices = vec![0.0; (bufferElements*3*4) as usize];     // 3 float by vertex, 4 vertex by quad
-        vertexBuffer.texcoords = vec![0.0; (bufferElements*2*4) as usize];    // 2 float by texcoord, 4 texcoord by quad
+        vertexBuffer.texcoords = vec![0.0; (bufferElements*3*4) as usize];    // 3 float by texcoord, 4 texcoord by quad
         vertexBuffer.normals = vec![0.0; (bufferElements*3*4) as usize];      // 3 float by vertex, 4 vertex by quad
         vertexBuffer.colors = vec![0; (bufferElements*4*4) as usize];   // 4 float by color, 4 colors by quad
         #[cfg(feature = "GRAPHICS_API_OPENGL_33")]
@@ -1960,18 +1974,18 @@ pub unsafe fn rlLoadRenderBatch(numBuffers: i32, bufferElements: i32) -> rlRende
         // Vertex texcoord buffer (shader-location = 1)
         gl::GenBuffers(1, &mut vertexBuffer.vboId[1]);
         gl::BindBuffer(gl::ARRAY_BUFFER, vertexBuffer.vboId[1]);
-        gl::BufferData(gl::ARRAY_BUFFER, (bufferElements as usize*2*4*size_of::<f32>()) as isize, vertexBuffer.texcoords.as_ptr() as *const c_void, gl::DYNAMIC_DRAW);
+        gl::BufferData(gl::ARRAY_BUFFER, (bufferElements as usize*3*4*size_of::<f32>()) as isize, vertexBuffer.texcoords.as_ptr() as *const c_void, gl::DYNAMIC_DRAW);
         let locTexcoord = *RLGL.State.currentShaderLocs.add(rlShaderLocationIndex::RL_SHADER_LOC_VERTEX_TEXCOORD01 as usize);
         gl::EnableVertexAttribArray(locTexcoord as u32);
-        gl::VertexAttribPointer(locTexcoord as u32, 2, gl::FLOAT, gl::FALSE, 0, null());
+        gl::VertexAttribPointer(locTexcoord as u32, 3, gl::FLOAT, gl::FALSE, 0, null());
 
         // Vertex normal buffer (shader-location = 2)
         gl::GenBuffers(1, &mut vertexBuffer.vboId[2]);
         gl::BindBuffer(gl::ARRAY_BUFFER, vertexBuffer.vboId[2]);
         gl::BufferData(gl::ARRAY_BUFFER, (bufferElements as usize*3*4*size_of::<f32>()) as isize, vertexBuffer.normals.as_ptr() as *const c_void, gl::DYNAMIC_DRAW);
         let locNormal = *RLGL.State.currentShaderLocs.add(rlShaderLocationIndex::RL_SHADER_LOC_VERTEX_NORMAL as usize);
-        gl::EnableVertexAttribArray(locNormal as u32);
-        gl::VertexAttribPointer(locNormal as u32, 3, gl::FLOAT, gl::FALSE, 0, null());
+        if locNormal >= 0 { gl::EnableVertexAttribArray(locNormal as u32); }
+        if locNormal >= 0 { gl::VertexAttribPointer(locNormal as u32, 3, gl::FLOAT, gl::FALSE, 0, null()); }
 
         // Vertex color buffer (shader-location = 3)
         gl::GenBuffers(1, &mut vertexBuffer.vboId[3]);
@@ -2007,6 +2021,7 @@ pub unsafe fn rlLoadRenderBatch(numBuffers: i32, bufferElements: i32) -> rlRende
         batch.draws[i].vertexAlignment = 0;
         //batch.draws[i].vaoId = 0;
         //batch.draws[i].shaderId = 0;
+        batch.draws[i].textureTarget = gl::TEXTURE_2D;
         batch.draws[i].textureId = RLGL.State.defaultTextureId as i32;
         //batch.draws[i].RLGL.State.projection = rlMatrixIdentity();
         //batch.draws[i].RLGL.State.modelview = rlMatrixIdentity();
@@ -2064,7 +2079,7 @@ pub unsafe fn rlDrawRenderBatch(batch: *mut rlRenderBatch)
     // Update batch vertex buffers
     //------------------------------------------------------------------------------------------------------------
     // NOTE: If there is not vertex data, buffers doesn't need to be updated (vertexCount > 0)
-    if RLGL.State.vertexCounter > 0
+    if RLGL.State.vertexCounter > 0 
     {
         let vertexBuffer = &batch.vertexBuffer[batch.currentBuffer as usize];
         // Activate elements VAO
@@ -2080,7 +2095,7 @@ pub unsafe fn rlDrawRenderBatch(batch: *mut rlRenderBatch)
 
         // Texture coordinates buffer
         gl::BindBuffer(gl::ARRAY_BUFFER, vertexBuffer.vboId[1]);
-        gl::BufferSubData(gl::ARRAY_BUFFER, 0, (RLGL.State.vertexCounter as usize*2*size_of::<f32>()) as isize, vertexBuffer.texcoords.as_ptr() as *const c_void);
+        gl::BufferSubData(gl::ARRAY_BUFFER, 0, (RLGL.State.vertexCounter as usize*3*size_of::<f32>()) as isize, vertexBuffer.texcoords.as_ptr() as *const c_void);
         //glBufferData(GL_ARRAY_BUFFER, sizeof(float)*2*4*batch->vertexBuffer[batch->currentBuffer].elementCount, batch->vertexBuffer[batch->currentBuffer].texcoords, GL_DYNAMIC_DRAW); // Update all buffer
 
         // Normals buffer
@@ -2126,7 +2141,7 @@ pub unsafe fn rlDrawRenderBatch(batch: *mut rlRenderBatch)
         }
 
         // Draw buffers
-        if RLGL.State.vertexCounter > 0
+        if RLGL.State.vertexCounter > 0 
         {
             // Set current shader and upload current MVP matrix
             gl::UseProgram(RLGL.State.currentShaderId);
@@ -2175,14 +2190,14 @@ pub unsafe fn rlDrawRenderBatch(batch: *mut rlRenderBatch)
                 // Bind vertex attrib: texcoord (shader-location = 1)
                 gl::BindBuffer(gl::ARRAY_BUFFER, vertexBuffer.vboId[1]);
                 let locTexcoord = *RLGL.State.currentShaderLocs.add(rlShaderLocationIndex::RL_SHADER_LOC_VERTEX_TEXCOORD01 as usize);
-                gl::VertexAttribPointer(locTexcoord as u32, 2, gl::FLOAT, gl::FALSE, 0, null());
+                gl::VertexAttribPointer(locTexcoord as u32, 3, gl::FLOAT, gl::FALSE, 0, null());
                 gl::EnableVertexAttribArray(locTexcoord as u32);
 
                 // Bind vertex attrib: normal (shader-location = 2)
                 gl::BindBuffer(gl::ARRAY_BUFFER, vertexBuffer.vboId[2]);
                 let locNormal = *RLGL.State.currentShaderLocs.add(rlShaderLocationIndex::RL_SHADER_LOC_VERTEX_NORMAL as usize);
-                gl::VertexAttribPointer(locNormal as u32, 3, gl::FLOAT, gl::FALSE, 0, null());
-                gl::EnableVertexAttribArray(locNormal as u32);
+                if locNormal >= 0 { gl::VertexAttribPointer(locNormal as u32, 3, gl::FLOAT, gl::FALSE, 0, null()); }
+                if locNormal >= 0 { gl::EnableVertexAttribArray(locNormal as u32); }
 
                 // Bind vertex attrib: color (shader-location = 3)
                 gl::BindBuffer(gl::ARRAY_BUFFER, vertexBuffer.vboId[3]);
@@ -2204,7 +2219,7 @@ pub unsafe fn rlDrawRenderBatch(batch: *mut rlRenderBatch)
                 if RLGL.State.activeTextureId[i] > 0
                 {
                     gl::ActiveTexture(gl::TEXTURE0 + 1 + i as u32);
-                    gl::BindTexture(gl::TEXTURE_2D, RLGL.State.activeTextureId[i]);
+                    gl::BindTexture(RLGL.State.activeTextureTarget[i], RLGL.State.activeTextureId[i]);
                 }
             }
 
@@ -2216,7 +2231,17 @@ pub unsafe fn rlDrawRenderBatch(batch: *mut rlRenderBatch)
             for i in 0..batch.drawCounter as usize
             {
                 // Bind current draw call texture, activated as GL_TEXTURE0 and bound to sampler2D texture0 by default
-                gl::BindTexture(gl::TEXTURE_2D, batch.draws[i].textureId as u32);
+                let draw = batch.draws[i];
+                if RLGL.State.currentShaderId == RLGL.State.defaultShaderId {
+                    let (program, locs) = if draw.textureTarget == gl::TEXTURE_2D_ARRAY {
+                        (RLGL.State.defaultArrayShaderId, &RLGL.State.defaultArrayShaderLocs)
+                    } else { (RLGL.State.defaultShaderId, &RLGL.State.defaultShaderLocs) };
+                    gl::UseProgram(program);
+                    gl::UniformMatrix4fv(locs[rlShaderLocationIndex::RL_SHADER_LOC_MATRIX_MVP as usize], 1, gl::FALSE, rlMatrixToFloatV(matMVP).as_ptr());
+                    gl::Uniform4f(locs[rlShaderLocationIndex::RL_SHADER_LOC_COLOR_DIFFUSE as usize], 1.0, 1.0, 1.0, 1.0);
+                    gl::Uniform1i(locs[RL_SHADER_LOC_MAP_DIFFUSE as usize], 0);
+                }
+                gl::BindTexture(draw.textureTarget, draw.textureId as u32);
 
                 if (batch.draws[i].mode == RL_LINES) || (batch.draws[i].mode == RL_TRIANGLES) { gl::DrawArrays(batch.draws[i].mode as u32, vertexOffset, batch.draws[i].vertexCount); }
                 else
@@ -2241,7 +2266,8 @@ pub unsafe fn rlDrawRenderBatch(batch: *mut rlRenderBatch)
                 gl::BindBuffer(gl::ELEMENT_ARRAY_BUFFER, 0);
             }
 
-            gl::BindTexture(gl::TEXTURE_2D, 0);    // Unbind textures
+            gl::BindTexture(gl::TEXTURE_2D, 0);
+            if rlIsTextureArraySupported() { gl::BindTexture(gl::TEXTURE_2D_ARRAY, 0); }
         }
 
         if RLGL.ExtSupported.vao { gl::BindVertexArray(0); } // Unbind VAO
@@ -2265,33 +2291,36 @@ pub unsafe fn rlDrawRenderBatch(batch: *mut rlRenderBatch)
     RLGL.State.projection = matProjection;
     RLGL.State.modelview = matModelView;
 
-    // Reset RLGL.currentBatch->draws array
-    for i in 0..RL_DEFAULT_BATCH_DRAWCALLS as usize
-    {
-        batch.draws[i].mode = RL_QUADS;
-        batch.draws[i].vertexCount = 0;
-        batch.draws[i].textureId = RLGL.State.defaultTextureId as i32;
-    }
-
-    // Reset active texture units for next batch
-    for i in 0..RL_DEFAULT_BATCH_MAX_TEXTURE_UNITS as usize { RLGL.State.activeTextureId[i] = 0; }
-
-    // Reset draws counter to one draw for the batch
-    batch.drawCounter = 1;
-    //------------------------------------------------------------------------------------------------------------
+    rlResetBatchDraws(batch);
 
     // Change to next buffer in the list (in case of multi-buffering)
     batch.currentBuffer += 1;
     if batch.currentBuffer >= batch.bufferCount { batch.currentBuffer = 0; }
 }
 
+fn rlResetBatchDraws(batch: &mut rlRenderBatch)
+{
+    let mut last = batch.draws[(batch.drawCounter - 1) as usize];
+    last.vertexCount = 0;
+    last.vertexAlignment = 0;
+    batch.draws.fill(rlDrawCall::default());
+    batch.draws[0] = last;
+    batch.drawCounter = 1;
+}
+
 // Set the active render batch for rlgl
 pub unsafe fn rlSetRenderBatchActive(batch: *mut rlRenderBatch)
 {
+    let previous = &*RLGL.currentBatch;
+    let mode = previous.draws[(previous.drawCounter - 1) as usize].mode;
     rlDrawRenderBatch(RLGL.currentBatch);
 
     if !batch.is_null() { RLGL.currentBatch = batch; }
     else { RLGL.currentBatch = &raw mut RLGL.defaultBatch; }
+    let batch = &mut *RLGL.currentBatch;
+    batch.draws[0].mode = mode;
+    batch.draws[0].textureTarget = RLGL.State.currentTextureTarget;
+    batch.draws[0].textureId = RLGL.State.currentTextureId as i32;
 }
 
 // Update and draw internal render batch
@@ -2316,6 +2345,7 @@ pub unsafe fn rlCheckRenderBatchLimit(vCount: i32) -> bool
         let drawIndex = (batch.drawCounter - 1) as usize;
         let currentMode = batch.draws[drawIndex].mode;
         let currentTexture = batch.draws[drawIndex].textureId;
+        let currentTarget = batch.draws[drawIndex].textureTarget;
 
         rlDrawRenderBatch(RLGL.currentBatch);    // NOTE: Stereo rendering is checked inside
 
@@ -2324,6 +2354,7 @@ pub unsafe fn rlCheckRenderBatchLimit(vCount: i32) -> bool
         let drawIndex = (batch.drawCounter - 1) as usize;
         batch.draws[drawIndex].mode = currentMode;
         batch.draws[drawIndex].textureId = currentTexture;
+        batch.draws[drawIndex].textureTarget = currentTarget;
     }
 
     return overflow;
@@ -2331,12 +2362,121 @@ pub unsafe fn rlCheckRenderBatchLimit(vCount: i32) -> bool
 
 // Textures data management
 //-----------------------------------------------------------------------------------------
+/// Checked storage for one image level, including block rounding for compressed images.
+pub(crate) fn texture_level_size(width: i32, height: i32, format: i32) -> Option<usize>
+{
+    if width <= 0 || height <= 0 { return None; }
+    let (w, h) = (width as usize, height as usize);
+    let bytes = match PixelFormat::from_repr(format)? {
+        PixelFormat::PIXELFORMAT_UNCOMPRESSED_GRAYSCALE => w.checked_mul(h)?,
+        PixelFormat::PIXELFORMAT_UNCOMPRESSED_GRAY_ALPHA | PixelFormat::PIXELFORMAT_UNCOMPRESSED_R5G6B5
+        | PixelFormat::PIXELFORMAT_UNCOMPRESSED_R5G5B5A1 | PixelFormat::PIXELFORMAT_UNCOMPRESSED_R4G4B4A4
+        | PixelFormat::PIXELFORMAT_UNCOMPRESSED_R16 => w.checked_mul(h)?.checked_mul(2)?,
+        PixelFormat::PIXELFORMAT_UNCOMPRESSED_R8G8B8 => w.checked_mul(h)?.checked_mul(3)?,
+        PixelFormat::PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 | PixelFormat::PIXELFORMAT_UNCOMPRESSED_R32 => w.checked_mul(h)?.checked_mul(4)?,
+        PixelFormat::PIXELFORMAT_UNCOMPRESSED_R16G16B16 => w.checked_mul(h)?.checked_mul(6)?,
+        PixelFormat::PIXELFORMAT_UNCOMPRESSED_R16G16B16A16 => w.checked_mul(h)?.checked_mul(8)?,
+        PixelFormat::PIXELFORMAT_UNCOMPRESSED_R32G32B32 => w.checked_mul(h)?.checked_mul(12)?,
+        PixelFormat::PIXELFORMAT_UNCOMPRESSED_R32G32B32A32 => w.checked_mul(h)?.checked_mul(16)?,
+        PixelFormat::PIXELFORMAT_COMPRESSED_DXT1_RGB | PixelFormat::PIXELFORMAT_COMPRESSED_DXT1_RGBA
+        | PixelFormat::PIXELFORMAT_COMPRESSED_ETC1_RGB | PixelFormat::PIXELFORMAT_COMPRESSED_ETC2_RGB =>
+            w.div_ceil(4).checked_mul(h.div_ceil(4))?.checked_mul(8)?,
+        PixelFormat::PIXELFORMAT_COMPRESSED_PVRT_RGB | PixelFormat::PIXELFORMAT_COMPRESSED_PVRT_RGBA =>
+            w.max(8).checked_mul(h.max(8))?.checked_div(2)?,
+        PixelFormat::PIXELFORMAT_COMPRESSED_ASTC_8x8_RGBA => w.div_ceil(8).checked_mul(h.div_ceil(8))?.checked_mul(16)?,
+        _ => w.div_ceil(4).checked_mul(h.div_ceil(4))?.checked_mul(16)?,
+    };
+    (bytes <= isize::MAX as usize).then_some(bytes)
+}
+
+pub(crate) fn texture_mip_chain_size(width: i32, height: i32, format: i32, mipmaps: i32) -> Option<usize>
+{
+    if width <= 0 || height <= 0 || mipmaps <= 0 || mipmaps > 32 - width.max(height).leading_zeros() as i32 { return None; }
+    let (mut w, mut h, mut bytes) = (width, height, 0usize);
+    for _ in 0..mipmaps {
+        bytes = bytes.checked_add(texture_level_size(w, h, format)?)?;
+        w = (w/2).max(1);
+        h = (h/2).max(1);
+    }
+    (bytes <= isize::MAX as usize).then_some(bytes)
+}
+
+/// Upload complete supplied mip levels for matching uncompressed array slices.
+pub unsafe fn rlLoadTextureArray(layers: &[&[u8]], width: i32, height: i32, format: i32, mipmapCount: i32) -> u32
+{
+    if !rlIsTextureArraySupported() || !IS_GPU_READY {
+        warn!("GL: Texture arrays require a ready OpenGL 3.3 or ES3 context");
+        return 0;
+    }
+    let Some(bytes) = texture_mip_chain_size(width, height, format, mipmapCount) else { return 0; };
+    if format >= PixelFormat::PIXELFORMAT_COMPRESSED_DXT1_RGB as i32 || layers.is_empty()
+        || layers.len() > i32::MAX as usize || layers.iter().any(|data| data.len() < bytes)
+        || bytes.checked_mul(layers.len()).is_none_or(|size| size > isize::MAX as usize) { return 0; }
+    let (mut maxSize, mut maxLayers) = (0, 0);
+    gl::GetIntegerv(gl::MAX_TEXTURE_SIZE, &mut maxSize);
+    gl::GetIntegerv(gl::MAX_ARRAY_TEXTURE_LAYERS, &mut maxLayers);
+    if width > maxSize || height > maxSize || layers.len() > maxLayers.max(0) as usize {
+        warn!("GL: Array exceeds texture size or layer limits");
+        return 0;
+    }
+    let (mut internal, mut external, mut ty) = (0, 0, 0);
+    rlGetGlTextureFormats(format, &mut internal, &mut external, &mut ty);
+    if internal == 0 { warn!("GL: Unsupported array pixel format"); return 0; }
+    rlFlushTextureCommands();
+    let mut id = 0;
+    gl::GenTextures(1, &mut id);
+    if id == 0 { return 0; }
+    gl::BindTexture(gl::TEXTURE_2D_ARRAY, id);
+    gl::PixelStorei(gl::UNPACK_ALIGNMENT, 1);
+    let (mut w, mut h, mut offset) = (width, height, 0usize);
+    for mip in 0..mipmapCount {
+        gl::TexImage3D(gl::TEXTURE_2D_ARRAY, mip, internal as i32, w, h, layers.len() as i32, 0, external, ty, null());
+        for (layer, data) in layers.iter().enumerate() {
+            gl::TexSubImage3D(gl::TEXTURE_2D_ARRAY, mip, 0, 0, layer as i32, w, h, 1, external, ty, data.as_ptr().add(offset).cast());
+        }
+        offset += texture_level_size(w, h, format).unwrap();
+        w = (w/2).max(1);
+        h = (h/2).max(1);
+    }
+    rlTextureSwizzle(gl::TEXTURE_2D_ARRAY, format);
+    gl::TexParameteri(gl::TEXTURE_2D_ARRAY, gl::TEXTURE_WRAP_S, gl::REPEAT as i32);
+    gl::TexParameteri(gl::TEXTURE_2D_ARRAY, gl::TEXTURE_WRAP_T, gl::REPEAT as i32);
+    gl::TexParameteri(gl::TEXTURE_2D_ARRAY, gl::TEXTURE_MAG_FILTER, gl::NEAREST as i32);
+    gl::TexParameteri(gl::TEXTURE_2D_ARRAY, gl::TEXTURE_MIN_FILTER, gl::NEAREST as i32);
+    gl::TexParameteri(gl::TEXTURE_2D_ARRAY, gl::TEXTURE_BASE_LEVEL, 0);
+    gl::TexParameteri(gl::TEXTURE_2D_ARRAY, gl::TEXTURE_MAX_LEVEL, mipmapCount - 1);
+    let error = gl::GetError();
+    gl::BindTexture(gl::TEXTURE_2D_ARRAY, 0);
+    if error != gl::NO_ERROR {
+        gl::DeleteTextures(1, &id);
+        warn!("GL: Failed to upload texture array (error {})", error);
+        return 0;
+    }
+    info!("TEXTURE: [ID {}] Array loaded ({}x{}, {} slices, {} mipmaps)", id, width, height, layers.len(), mipmapCount);
+    id
+}
+
+unsafe fn rlTextureSwizzle(target: u32, format: i32)
+{
+    if !rlIsTextureArraySupported() { return; }
+    let alpha = if format == PixelFormat::PIXELFORMAT_UNCOMPRESSED_GRAY_ALPHA as i32 { gl::GREEN } else { gl::ONE };
+    if format == PixelFormat::PIXELFORMAT_UNCOMPRESSED_GRAYSCALE as i32 || format == PixelFormat::PIXELFORMAT_UNCOMPRESSED_GRAY_ALPHA as i32 {
+        for (param, value) in [(gl::TEXTURE_SWIZZLE_R, gl::RED), (gl::TEXTURE_SWIZZLE_G, gl::RED),
+            (gl::TEXTURE_SWIZZLE_B, gl::RED), (gl::TEXTURE_SWIZZLE_A, alpha)] {
+            gl::TexParameteri(target, param, value as i32);
+        }
+    }
+}
+
 // Convert image data to OpenGL texture (returns OpenGL valid Id)
 pub unsafe fn rlLoadTexture(data: &[u8], width: i32, height: i32, format: i32, mipmapCount: i32) -> u32
 {
     let mut id = 0;
     if !IS_GPU_READY { warn!("GL: GPU is not ready to load data, trying to load before InitWindow()?"); return id; }
 
+    let Some(required) = texture_mip_chain_size(width, height, format, mipmapCount) else { return 0; };
+    if !data.is_empty() && data.len() < required { warn!("GL: Incomplete texture mip chain"); return 0; }
+    rlFlushTextureCommands();
     gl::BindTexture(gl::TEXTURE_2D, 0);    // Free any old binding
 
     // Check texture format support by OpenGL 1.1 (compressed textures not supported)
@@ -2387,7 +2527,7 @@ pub unsafe fn rlLoadTexture(data: &[u8], width: i32, height: i32, format: i32, m
     // Load the different mipmap levels
     for i in 0..mipmapCount
     {
-        let mipSize = rlGetPixelDataSize(mipWidth, mipHeight, format) as u32;
+        let mipSize = texture_level_size(mipWidth, mipHeight, format).unwrap();
 
         let mut glInternalFormat = 0;
         let mut glFormat = 0;
@@ -2401,19 +2541,7 @@ pub unsafe fn rlLoadTexture(data: &[u8], width: i32, height: i32, format: i32, m
             if format < PixelFormat::PIXELFORMAT_COMPRESSED_DXT1_RGB as i32 { gl::TexImage2D(gl::TEXTURE_2D, i, glInternalFormat as i32, mipWidth, mipHeight, 0, glFormat, glType, dataPtr as *const c_void); }
             else { gl::CompressedTexImage2D(gl::TEXTURE_2D, i, glInternalFormat, mipWidth, mipHeight, 0, mipSize as i32, dataPtr as *const c_void); }
 
-            #[cfg(feature = "GRAPHICS_API_OPENGL_33")]
-            {
-                if format == PixelFormat::PIXELFORMAT_UNCOMPRESSED_GRAYSCALE as i32
-                {
-                    let swizzleMask = [ gl::RED as i32, gl::RED as i32, gl::RED as i32, gl::ONE as i32 ];
-                    gl::TexParameteriv(gl::TEXTURE_2D, gl::TEXTURE_SWIZZLE_RGBA, swizzleMask.as_ptr());
-                }
-                else if format == PixelFormat::PIXELFORMAT_UNCOMPRESSED_GRAY_ALPHA as i32
-                {
-                    let swizzleMask = [ gl::RED as i32, gl::RED as i32, gl::RED as i32, gl::GREEN as i32 ];
-                    gl::TexParameteriv(gl::TEXTURE_2D, gl::TEXTURE_SWIZZLE_RGBA, swizzleMask.as_ptr());
-                }
-            }
+            rlTextureSwizzle(gl::TEXTURE_2D, format);
         }
 
         mipWidth /= 2;
@@ -2648,6 +2776,7 @@ pub unsafe fn rlLoadTextureCubemap(data: *const c_void, size: i32, format: i32, 
 // WARNING: Not possible to know safely if internal texture format is the expected one...
 pub unsafe fn rlUpdateTexture(id: u32, offsetX: i32, offsetY: i32, width: i32, height: i32, format: i32, data: *const c_void)
 {
+    rlFlushTextureCommands();
     gl::BindTexture(gl::TEXTURE_2D, id);
 
     let mut glInternalFormat = 0;
@@ -2663,6 +2792,20 @@ pub unsafe fn rlUpdateTexture(id: u32, offsetX: i32, offsetY: i32, width: i32, h
     else { warn!("TEXTURE: [ID {}] Failed to update for current texture format ({})", id, format); }
 }
 
+pub unsafe fn rlUpdateTextureArray(id: u32, layer: i32, x: i32, y: i32, width: i32, height: i32, format: i32, data: *const c_void)
+{
+    if !rlIsTextureArraySupported() || !IS_GPU_READY || id == 0 || layer < 0 || x < 0 || y < 0
+        || width <= 0 || height <= 0 || data.is_null() || format >= PixelFormat::PIXELFORMAT_COMPRESSED_DXT1_RGB as i32 { return; }
+    let (mut internal, mut external, mut ty) = (0, 0, 0);
+    rlGetGlTextureFormats(format, &mut internal, &mut external, &mut ty);
+    if internal == 0 { return; }
+    rlFlushTextureCommands();
+    gl::BindTexture(gl::TEXTURE_2D_ARRAY, id);
+    gl::PixelStorei(gl::UNPACK_ALIGNMENT, 1);
+    gl::TexSubImage3D(gl::TEXTURE_2D_ARRAY, 0, x, y, layer, width, height, 1, external, ty, data);
+    gl::BindTexture(gl::TEXTURE_2D_ARRAY, 0);
+}
+
 // Get OpenGL internal formats and data type from raylib PixelFormat
 pub unsafe fn rlGetGlTextureFormats(format: i32, glInternalFormat: *mut u32, glFormat: *mut u32, glType: *mut u32)
 {
@@ -2670,7 +2813,7 @@ pub unsafe fn rlGetGlTextureFormats(format: i32, glInternalFormat: *mut u32, glF
     *glFormat = 0;
     *glType = 0;
 
-    #[cfg(feature = "GRAPHICS_API_OPENGL_33")]
+    #[cfg(any(feature = "GRAPHICS_API_OPENGL_33", feature = "GRAPHICS_API_OPENGL_ES3"))]
     match PixelFormat::from_repr(format)
     {
         Some(PixelFormat::PIXELFORMAT_UNCOMPRESSED_GRAYSCALE) => { *glInternalFormat = gl::R8; *glFormat = gl::RED; *glType = gl::UNSIGNED_BYTE; },
@@ -2700,7 +2843,7 @@ pub unsafe fn rlGetGlTextureFormats(format: i32, glInternalFormat: *mut u32, glF
         _ => warn!("TEXTURE: Current format not supported ({})", format)
     }
 
-    #[cfg(all(feature = "GRAPHICS_API_OPENGL_ES2", not(feature = "GRAPHICS_API_OPENGL_33")))]
+    #[cfg(all(feature = "GRAPHICS_API_OPENGL_ES2", not(feature = "GRAPHICS_API_OPENGL_ES3"), not(feature = "GRAPHICS_API_OPENGL_33")))]
     match PixelFormat::from_repr(format)
     {
         // NOTE: on OpenGL ES 2.0 (WebGL), internalFormat must match format and options allowed are: GL_LUMINANCE, GL_RGB, GL_RGBA
@@ -2776,6 +2919,7 @@ pub unsafe fn rlGetGlTextureFormats(format: i32, glInternalFormat: *mut u32, glF
 // Unload texture from GPU memory
 pub unsafe fn rlUnloadTexture(id: u32)
 {
+    rlFlushTextureCommands();
     gl::DeleteTextures(1, &id);
 }
 
@@ -2783,25 +2927,41 @@ pub unsafe fn rlUnloadTexture(id: u32)
 // NOTE: Only supports GPU mipmap generation
 pub unsafe fn rlGenTextureMipmaps(id: u32, width: i32, height: i32, format: i32, mipmaps: *mut i32)
 {
+    rlGenTextureMipmapsTarget(gl::TEXTURE_2D, id, width, height, format, mipmaps);
+}
+
+pub unsafe fn rlGenTextureMipmapsArray(id: u32, width: i32, height: i32, format: i32, mipmaps: *mut i32)
+{
+    rlGenTextureMipmapsTarget(gl::TEXTURE_2D_ARRAY, id, width, height, format, mipmaps);
+}
+
+pub unsafe fn rlGenTextureMipmapsTarget(target: u32, id: u32, width: i32, height: i32, format: i32, mipmaps: *mut i32)
+{
     if !IS_GPU_READY { warn!("GL: GPU is not ready to load data, trying to load before InitWindow()?"); return; }
 
-    gl::BindTexture(gl::TEXTURE_2D, id);
+    if id == 0 || (target == gl::TEXTURE_2D_ARRAY && !rlIsTextureArraySupported())
+        || texture_mip_chain_size(width, height, format, 1).is_none() { return; }
+    rlFlushTextureCommands();
+    gl::BindTexture(target, id);
+    if rlIsTextureArraySupported() {
+        gl::TexParameteri(target, gl::TEXTURE_MAX_LEVEL, 31 - width.max(height).leading_zeros() as i32);
+    }
 
     // Check if texture is power-of-two (POT)
     let texIsPOT = ((width > 0) && ((width & (width - 1)) == 0)) &&
         ((height > 0) && ((height & (height - 1)) == 0));
 
-    if texIsPOT || RLGL.ExtSupported.texNPOT
+    if rlIsTextureArraySupported() || texIsPOT || RLGL.ExtSupported.texNPOT
     {
         //glHint(GL_GENERATE_MIPMAP_HINT, GL_DONT_CARE);   // Hint for mipmaps generation algorithm: GL_FASTEST, GL_NICEST, GL_DONT_CARE
-        gl::GenerateMipmap(gl::TEXTURE_2D);    // Generate mipmaps automatically
+        gl::GenerateMipmap(target);    // Generate mipmaps automatically
 
         *mipmaps = 1 + ((width.max(height) as f32).ln()/2.0_f32.ln()).floor() as i32;
         info!("TEXTURE: [ID {}] Mipmaps generated automatically, total: {}", id, *mipmaps);
     }
     else { warn!("TEXTURE: [ID {}] Failed to generate mipmaps", id); }
 
-    gl::BindTexture(gl::TEXTURE_2D, 0);
+    gl::BindTexture(target, 0);
 }
 
 // Read texture pixel data
@@ -3530,10 +3690,21 @@ pub unsafe fn rlSetUniformMatrices(locIndex: i32, matrices: *const Matrix, count
 // Set shader value uniform sampler
 pub unsafe fn rlSetUniformSampler(locIndex: i32, textureId: u32)
 {
+    rlSetUniformSamplerTarget(locIndex, textureId, gl::TEXTURE_2D);
+}
+
+pub unsafe fn rlSetUniformSamplerArray(locIndex: i32, textureId: u32)
+{
+    rlSetUniformSamplerTarget(locIndex, textureId, gl::TEXTURE_2D_ARRAY);
+}
+
+pub unsafe fn rlSetUniformSamplerTarget(locIndex: i32, textureId: u32, target: u32)
+{
+    if textureId == 0 || (target == gl::TEXTURE_2D_ARRAY && !rlIsTextureArraySupported()) { return; }
     // Check if texture is already active
     for i in 0..RL_DEFAULT_BATCH_MAX_TEXTURE_UNITS as usize
     {
-        if RLGL.State.activeTextureId[i] == textureId
+        if RLGL.State.activeTextureId[i] == textureId && RLGL.State.activeTextureTarget[i] == target
         {
             gl::Uniform1i(locIndex, 1 + i as i32);
             return;
@@ -3547,6 +3718,7 @@ pub unsafe fn rlSetUniformSampler(locIndex: i32, textureId: u32)
         if RLGL.State.activeTextureId[i] == 0
         {
             gl::Uniform1i(locIndex, 1 + i as i32);              // Activate new texture unit
+            RLGL.State.activeTextureTarget[i] = target;
             RLGL.State.activeTextureId[i] = textureId; // Save texture id for binding on drawing
             break;
         }
@@ -3559,6 +3731,7 @@ pub unsafe fn rlSetShader(id: u32, locs: *mut i32)
     if RLGL.State.currentShaderId != id
     {
         rlDrawRenderBatch(RLGL.currentBatch);
+        RLGL.State.activeTextureId.fill(0);
         RLGL.State.currentShaderId = id;
         RLGL.State.currentShaderLocs = locs;
     }
@@ -3976,14 +4149,16 @@ pub unsafe fn rlLoadShaderDefault()
     #[cfg(feature = "GRAPHICS_API_OPENGL_33")]
     let defaultVShaderCode = cr#"#version 330
 in vec3 vertexPosition;
-in vec2 vertexTexCoord;
+in vec3 vertexTexCoord;
 in vec4 vertexColor;
+flat out float fragLayer;
 out vec2 fragTexCoord;
 out vec4 fragColor;
 uniform mat4 mvp;
 void main()
 {
-    fragTexCoord = vertexTexCoord;
+    fragTexCoord = vertexTexCoord.xy;
+    fragLayer = vertexTexCoord.z;
     fragColor = vertexColor;
     gl_Position = mvp*vec4(vertexPosition, 1.0);
 }
@@ -3993,14 +4168,16 @@ void main()
     let defaultVShaderCode = cr#"#version 300 es
 precision mediump float;
 in vec3 vertexPosition;
-in vec2 vertexTexCoord;
+in vec3 vertexTexCoord;
 in vec4 vertexColor;
+flat out float fragLayer;
 out vec2 fragTexCoord;
 out vec4 fragColor;
 uniform mat4 mvp;
 void main()
 {
-    fragTexCoord = vertexTexCoord;
+    fragTexCoord = vertexTexCoord.xy;
+    fragLayer = vertexTexCoord.z;
     fragColor = vertexColor;
     gl_Position = mvp*vec4(vertexPosition, 1.0);
 }
@@ -4073,6 +4250,39 @@ void main()
     #[cfg(not(any(feature = "GRAPHICS_API_OPENGL_33", feature = "GRAPHICS_API_OPENGL_ES2", feature = "GRAPHICS_API_OPENGL_ES3")))]
     let defaultFShaderCode = c"";
 
+    // Fragment shader used for texture arrays, defined in full so the flat layer
+    // varying and the sampler2DArray type are visible where the shader is declared
+    #[cfg(feature = "GRAPHICS_API_OPENGL_33")]
+    let defaultArrayFShaderCode = cr#"#version 330
+flat in float fragLayer;
+in vec2 fragTexCoord;
+in vec4 fragColor;
+out vec4 finalColor;
+uniform highp sampler2DArray texture0;
+uniform vec4 colDiffuse;
+void main()
+{
+    vec4 texelColor = texture(texture0, vec3(fragTexCoord, fragLayer));
+    finalColor = texelColor*colDiffuse*fragColor;
+}
+"#;
+
+    #[cfg(all(feature = "GRAPHICS_API_OPENGL_ES3", not(feature = "GRAPHICS_API_OPENGL_33")))]
+    let defaultArrayFShaderCode = cr#"#version 300 es
+precision mediump float;
+flat in float fragLayer;
+in vec2 fragTexCoord;
+in vec4 fragColor;
+out vec4 finalColor;
+uniform highp sampler2DArray texture0;
+uniform vec4 colDiffuse;
+void main()
+{
+    vec4 texelColor = texture(texture0, vec3(fragTexCoord, fragLayer));
+    finalColor = texelColor*colDiffuse*fragColor;
+}
+"#;
+
     // NOTE: Compiled vertex/fragment shaders are not deleted,
     // they are kept for re-use as default shaders in case some shader loading fails
     RLGL.State.defaultVShaderId = rlLoadShader(defaultVShaderCode.as_ptr(), gl::VERTEX_SHADER as i32);     // Compile default vertex shader
@@ -4095,6 +4305,19 @@ void main()
         RLGL.State.defaultShaderLocs[RL_SHADER_LOC_MAP_DIFFUSE as usize] = gl::GetUniformLocation(RLGL.State.defaultShaderId, RL_DEFAULT_SHADER_SAMPLER2D_NAME_TEXTURE0.as_ptr());
     }
     else { warn!("SHADER: [ID {}] Failed to load default shader", RLGL.State.defaultShaderId); }
+    if rlIsTextureArraySupported() {
+        let fragment = rlLoadShader(defaultArrayFShaderCode.as_ptr(), gl::FRAGMENT_SHADER as i32);
+        RLGL.State.defaultArrayShaderId = rlLoadShaderProgramEx(RLGL.State.defaultVShaderId, fragment);
+        gl::DeleteShader(fragment);
+        RLGL.State.defaultArrayShaderLocs = RLGL.State.defaultShaderLocs.clone();
+        let id = RLGL.State.defaultArrayShaderId;
+        for (slot, name) in [
+            (rlShaderLocationIndex::RL_SHADER_LOC_MATRIX_MVP as usize, RL_DEFAULT_SHADER_UNIFORM_NAME_MVP),
+            (rlShaderLocationIndex::RL_SHADER_LOC_COLOR_DIFFUSE as usize, RL_DEFAULT_SHADER_UNIFORM_NAME_COLOR),
+            (RL_SHADER_LOC_MAP_DIFFUSE as usize, RL_DEFAULT_SHADER_SAMPLER2D_NAME_TEXTURE0),
+        ] { RLGL.State.defaultArrayShaderLocs[slot] = gl::GetUniformLocation(id, name.as_ptr()); }
+    }
+
 }
 
 // Unload default shader
@@ -4109,6 +4332,8 @@ pub unsafe fn rlUnloadShaderDefault()
     gl::DeleteShader(RLGL.State.defaultFShaderId);
 
     gl::DeleteProgram(RLGL.State.defaultShaderId);
+    if RLGL.State.defaultArrayShaderId != 0 { gl::DeleteProgram(RLGL.State.defaultArrayShaderId); }
+    RLGL.State.defaultArrayShaderLocs.clear();
 
     RLGL.State.defaultShaderLocs.clear();
     RLGL.State.currentShaderLocs = null_mut();
@@ -4218,4 +4443,96 @@ pub fn rlMatrixTranspose(mat: Matrix) -> Matrix
 pub fn rlMatrixInvert(mat: Matrix) -> Matrix
 {
     return mat.inverse();
+}
+
+#[cfg(test)]
+mod array_batch_tests {
+    use super::*;
+    use crate::types::TextureKind;
+
+    #[test]
+    fn checked_texture_storage_handles_mipmaps_blocks_and_overflow() {
+        assert_eq!(texture_mip_chain_size(4, 2, 7, 3), Some(44));
+        assert_eq!(texture_mip_chain_size(4, 2, 7, 4), None);
+        assert_eq!(texture_mip_chain_size(4, 2, 7, i32::MAX), None);
+        assert_eq!(texture_mip_chain_size(i32::MAX, i32::MAX, 10, 1), None);
+        assert_eq!(texture_level_size(1, 8, 14), Some(16));
+        assert_eq!(texture_level_size(0, 2, 7), None);
+    }
+
+    // All global batch-state checks are in one test; no live GL context is needed.
+    #[test]
+    fn array_layers_batch_together_and_state_survives_every_rollover() {
+        unsafe {
+            struct Restore { state: Option<rlglState>, batch: *mut rlRenderBatch }
+            impl Drop for Restore {
+                fn drop(&mut self) { unsafe {
+                    RLGL.State = self.state.take().unwrap();
+                    RLGL.currentBatch = self.batch;
+                } }
+            }
+            let previous = std::mem::replace(&mut RLGL.State, rlglState::ZERO);
+            let _restore = Restore { state: Some(previous), batch: RLGL.currentBatch };
+            let mut batch = rlRenderBatch { bufferCount: 1, drawCounter: 1,
+                vertexBuffer: vec![rlVertexBuffer { elementCount: 2, vertices: vec![0.0; 24],
+                    texcoords: vec![0.0; 24], normals: vec![0.0; 24], colors: vec![0; 32], ..Default::default() }],
+                draws: vec![rlDrawCall::default(); 4], ..Default::default() };
+            RLGL.currentBatch = &mut batch;
+            let target = gl::TEXTURE_2D_ARRAY;
+            if rlIsTextureArraySupported() {
+                let texture = crate::types::Texture { id: 42, width: 2, height: 2, mipmaps: 1, format: 7,
+                    kind: TextureKind::Texture2DArray { slices: 2 } };
+                for layer in 0..2 {
+                    crate::rtextures::DrawTextureArray(&texture, layer, 0, 0, crate::types::Color::WHITE);
+                }
+                assert_eq!(batch.drawCounter, 1);
+                assert_eq!(batch.draws[0].vertexCount, 8);
+                assert_eq!(batch.draws[0].textureTarget, target);
+                assert_eq!(batch.vertexBuffer[0].texcoords[2], 0.0);
+                assert_eq!(batch.vertexBuffer[0].texcoords[14], 1.0);
+                assert!(rlCheckRenderBatchLimit(1));
+            }
+            rlSetDrawState(RL_QUADS, target, 42);
+            rlTexCoord3f(0.25, 0.5, 3.0);
+            rlVertex3f(0.0, 0.0, 0.0);
+            rlTexCoord3f(0.5, 0.75, 7.0);
+            rlVertex3f(1.0, 0.0, 0.0);
+            assert_eq!(batch.drawCounter, 1);
+            assert_eq!(batch.draws[0].vertexCount, 2);
+            assert_eq!(&batch.vertexBuffer[0].texcoords[..6], &[0.25, 0.5, 3.0, 0.5, 0.75, 7.0]);
+            // Capacity overflow flushes and retains the last target, object and coordinate.
+            assert!(rlCheckRenderBatchLimit(6));
+            assert_eq!(batch.draws[0].textureTarget, target);
+            assert_eq!(batch.draws[0].textureId, 42);
+            assert_eq!(RLGL.State.texcoordz, 7.0);
+            rlVertex3f(1.0, 0.0, 0.0);
+            assert_eq!(batch.vertexBuffer[0].texcoords[2], 7.0);
+            // Switching objects or targets creates distinct records even for the same id.
+            rlSetDrawState(RL_QUADS, target, 43);
+            assert_eq!(batch.drawCounter, 2);
+            rlVertex3f(0.0, 0.0, 0.0);
+            rlSetDrawState(RL_QUADS, gl::TEXTURE_2D, 43);
+            assert_eq!(batch.drawCounter, 3);
+            rlVertex3f(0.0, 0.0, 0.0);
+            rlSetDrawState(RL_TRIANGLES, target, 44);
+            assert_eq!(batch.drawCounter, 1); // draw-record rollover
+            assert_eq!(batch.draws[0].mode, RL_TRIANGLES);
+            assert_eq!(batch.draws[0].textureTarget, target);
+            assert_eq!(batch.draws[0].textureId, 44);
+            assert_eq!(RLGL.State.texcoordz, 7.0);
+            rlTexCoord2f(0.0, 1.0);
+            assert_eq!(RLGL.State.texcoordz, 0.0);
+            // Switching active buffers preserves the selected array and current layer.
+            let mut other = rlRenderBatch { bufferCount: 1, drawCounter: 1,
+                vertexBuffer: vec![rlVertexBuffer::default()], draws: vec![rlDrawCall::default(); 4], ..Default::default() };
+            RLGL.State.currentTextureTarget = target;
+            RLGL.State.currentTextureId = 44;
+            rlTexCoord3f(0.0, 0.0, 5.0);
+            rlSetRenderBatchActive(&mut other);
+            assert_eq!(other.draws[0].textureTarget, target);
+            assert_eq!(other.draws[0].textureId, 44);
+            assert_eq!(other.draws[0].mode, RL_TRIANGLES);
+            assert_eq!(RLGL.State.texcoordz, 5.0);
+        }
+    }
 }

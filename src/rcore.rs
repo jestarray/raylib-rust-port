@@ -548,9 +548,10 @@ pub unsafe fn InitWindow(width: i32, height: i32, title: &str)
 {
     #[cfg(feature = "SUPPORT_MODULE_RSHAPES")]
     {
+    use crate::types::TextureKind;
     // Set default texture and rectangle to be used for shapes drawing
     // NOTE: rlgl default texture is a 1x1 pixel UNCOMPRESSED_R8G8B8A8
-    let mut texture: Texture2D = Texture2D { id: rlGetTextureIdDefault(), width: 1, height: 1, mipmaps: 1, format: PixelFormat::PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 as i32 };
+    let mut texture: Texture2D = Texture2D { kind: TextureKind::Texture2D, id: rlGetTextureIdDefault(), width: 1, height: 1, mipmaps: 1, format: PixelFormat::PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 as i32 };
     SetShapesTexture(texture, Rectangle { x: 0.0, y: 0.0, width: 1.0, height: 1.0 });    // WARNING: Module required: rshapes
     }
 }
@@ -1271,7 +1272,7 @@ pub unsafe fn SetShaderValueTexture(shader: Shader, locIndex: i32, texture: Text
     if (locIndex > -1)
     {
         rlEnableShader(shader.id);
-        rlSetUniformSampler(locIndex, texture.id);
+        crate::rlgl::rlSetUniformSamplerTarget(locIndex, texture.id, crate::rtextures::TextureTarget(texture));
         //rlDisableShader();
     }
 }
@@ -1567,22 +1568,39 @@ pub fn WaitTime(seconds: f64) {
 //----------------------------------------------------------------------------------
 // Module Functions Definition: Misc
 //----------------------------------------------------------------------------------
-/// relies on SystemTime
+/// Returns a random value in the inclusive range [min, max].
+///
+/// A per-thread xorshift64* generator seeded from the system clock replaces
+/// raylib's `rand()`. 
 pub fn GetRandomValue(min: i32, max: i32) -> i32 {
+    use std::cell::Cell;
     use std::time::{SystemTime, UNIX_EPOCH};
-    assert!(min <= max, "min must be less than or equal to max");
-    
-    // Get system time nanoseconds for entropy
-    let start = SystemTime::now();
-    let since_epoch = start.duration_since(UNIX_EPOCH).expect("Time went backwards");
-    let nanos = since_epoch.subsec_nanos() as u64;
-    
-    // Use i64 for the range calculation to safely handle negative numbers and prevent overflow
-    let range = (max as i64 - min as i64) + 1;
-    
-    // Apply modulo and offset, then cast back to i32
-    let offset = (nanos % range as u64) as i32;
-    min + offset
+
+    debug_assert!(min <= max, "min must be less than or equal to max");
+
+    thread_local! {
+        static RANDOM_STATE: Cell<u64> = Cell::new({
+            let seed = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|duration| duration.as_nanos() as u64)
+                .unwrap_or(0x9e37_79b9_7f4a_7c15);
+            if seed == 0 { 0x9e37_79b9_7f4a_7c15 } else { seed }
+        });
+    }
+
+    RANDOM_STATE.with(|state| {
+        let mut value = state.get();
+        value ^= value >> 12;
+        value ^= value << 25;
+        value ^= value >> 27;
+        state.set(value);
+        let random = value.wrapping_mul(0x2545_f491_4f6c_dd1d);
+
+        // Use i64 for the range calculation to safely handle negative numbers and prevent overflow
+        let range = (max as i64 - min as i64) + 1;
+        let offset = ((random >> 32) % range as u64) as i32;
+        min + offset
+    })
 }
 
 // NOTE: Functions with a platform-specific implementation on rcore_<platform>.c

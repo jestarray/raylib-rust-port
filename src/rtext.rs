@@ -19,7 +19,7 @@ use log::{info, warn};
 use crate::rcore::LoadFileData;
 use crate::rlgl::{self, rlPopMatrix, rlPushMatrix, rlRotatef, rlTranslatef};
 use crate::rtextures::{self, DrawTexturePro, ImageFromImage};
-use crate::types::{Color, Font, FontType, GlyphInfo, Image, PixelFormat, Rectangle, Texture, Vector2};
+use crate::types::{Color, Font, FontType, GlyphInfo, Image, PixelFormat, Rectangle, Texture, TextureKind, Vector2};
 use swash::FontRef;
 use swash::scale::{ScaleContext, Render, Source, StrikeWith};
 use swash::scale::image::Content;
@@ -79,7 +79,7 @@ pub unsafe fn LoadFontEx(fileName: &str, fontSize: i32, codepoints: Option<&[i32
         baseSize: 0,
         glyphCount: 0,
         glyphPadding: 0,
-        texture: Texture { id: 0, width: 0, height: 0, mipmaps: 0, format: 0 },
+        texture: Texture { kind: TextureKind::Texture2D, id: 0, width: 0, height: 0, mipmaps: 0, format: 0 },
         recs: Vec::new(),
         glyphs: Vec::new(),
     };
@@ -556,6 +556,7 @@ static mut DEFAULT_FONT: Font = Font {
     glyphCount: 0,
     glyphPadding: 0,
     texture: Texture {
+        kind: TextureKind::Texture2D,
         id: 0,
         width: 0,
         height: 0,
@@ -748,14 +749,16 @@ pub fn DrawFPS(posX: i32, posY: i32)
 /// Draw text (using default font)
 /// NOTE: fontSize work like in any drawing program but if fontSize is lower than font-base-size, then font-base-size is used
 /// NOTE: chars spacing is proportional to fontSize
-pub fn DrawText(text: &str, x: i32, y: i32, font_size: i32, color: Color) {
+pub fn DrawText(text: &str, x: i32, y: i32, mut font_size: i32, color: Color) {
     let font = unsafe { GetFontDefault().as_ref_unchecked() };
+    let defaultFontSize= 10;
+    font_size = font_size.max(defaultFontSize);
     DrawTextEx(
         font,
         text,
         Vector2::new(x as f32, y as f32),
         font_size as f32,
-        2.0,
+        (font_size / defaultFontSize) as f32,
         color,
     );
 }
