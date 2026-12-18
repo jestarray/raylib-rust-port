@@ -847,30 +847,34 @@ fn DrawTextureProLayer(texture: &Texture, layer: i32, source: Rectangle, dest: R
         rlColor4ub(tint.r, tint.g, tint.b, tint.a);
 
         // Bottom-left corner
-        TextureTexCoord(layer,
+        rlTexCoord3f(
             if flip_x { (src.x + src.width) / width } else { src.x / width },
             if flip_y { src.y / height } else { (src.y + src.height) / height },
+            layer as f32,
         );
         rlVertex2f(bottom_left.x, bottom_left.y);
 
         // Bottom-right corner
-        TextureTexCoord(layer,
+        rlTexCoord3f(
             if flip_x { src.x / width } else { (src.x + src.width) / width },
             if flip_y { src.y / height } else { (src.y + src.height) / height },
+            layer as f32,
         );
         rlVertex2f(bottom_right.x, bottom_right.y);
 
         // Top-right corner
-        TextureTexCoord(layer,
+        rlTexCoord3f(
             if flip_x { src.x / width } else { (src.x + src.width) / width },
             if flip_y { (src.y + src.height) / height } else { src.y / height },
+            layer as f32,
         );
         rlVertex2f(top_right.x, top_right.y);
 
         // Top-left corner
-        TextureTexCoord(layer,
+        rlTexCoord3f(
             if flip_x { (src.x + src.width) / width } else { src.x / width },
             if flip_y { (src.y + src.height) / height } else { src.y / height },
+            layer as f32,
         );
         rlVertex2f(top_left.x, top_left.y);
 
@@ -965,106 +969,106 @@ unsafe fn DrawTextureNPatchLayer(texture: &Texture, layer: i32, n_patch_info: NP
 
         if n_patch_info.layout == NPatchLayout::NinePatch as i32 {
             // TOP-LEFT QUAD
-            TextureTexCoord(layer, coord_a.x, coord_b.y); rlVertex2f(vert_a.x, vert_b.y);
-            TextureTexCoord(layer, coord_b.x, coord_b.y); rlVertex2f(vert_b.x, vert_b.y);
-            TextureTexCoord(layer, coord_b.x, coord_a.y); rlVertex2f(vert_b.x, vert_a.y);
-            TextureTexCoord(layer, coord_a.x, coord_a.y); rlVertex2f(vert_a.x, vert_a.y);
+            rlTexCoord3f(coord_a.x, coord_b.y, layer as f32); rlVertex2f(vert_a.x, vert_b.y);
+            rlTexCoord3f(coord_b.x, coord_b.y, layer as f32); rlVertex2f(vert_b.x, vert_b.y);
+            rlTexCoord3f(coord_b.x, coord_a.y, layer as f32); rlVertex2f(vert_b.x, vert_a.y);
+            rlTexCoord3f(coord_a.x, coord_a.y, layer as f32); rlVertex2f(vert_a.x, vert_a.y);
 
             if draw_center {
                 // TOP-CENTER QUAD
-                TextureTexCoord(layer, coord_b.x, coord_b.y); rlVertex2f(vert_b.x, vert_b.y);
-                TextureTexCoord(layer, coord_c.x, coord_b.y); rlVertex2f(vert_c.x, vert_b.y);
-                TextureTexCoord(layer, coord_c.x, coord_a.y); rlVertex2f(vert_c.x, vert_a.y);
-                TextureTexCoord(layer, coord_b.x, coord_a.y); rlVertex2f(vert_b.x, vert_a.y);
+                rlTexCoord3f(coord_b.x, coord_b.y, layer as f32); rlVertex2f(vert_b.x, vert_b.y);
+                rlTexCoord3f(coord_c.x, coord_b.y, layer as f32); rlVertex2f(vert_c.x, vert_b.y);
+                rlTexCoord3f(coord_c.x, coord_a.y, layer as f32); rlVertex2f(vert_c.x, vert_a.y);
+                rlTexCoord3f(coord_b.x, coord_a.y, layer as f32); rlVertex2f(vert_b.x, vert_a.y);
             }
 
             // TOP-RIGHT QUAD
-            TextureTexCoord(layer, coord_c.x, coord_b.y); rlVertex2f(vert_c.x, vert_b.y);
-            TextureTexCoord(layer, coord_d.x, coord_b.y); rlVertex2f(vert_d.x, vert_b.y);
-            TextureTexCoord(layer, coord_d.x, coord_a.y); rlVertex2f(vert_d.x, vert_a.y);
-            TextureTexCoord(layer, coord_c.x, coord_a.y); rlVertex2f(vert_c.x, vert_a.y);
+            rlTexCoord3f(coord_c.x, coord_b.y, layer as f32); rlVertex2f(vert_c.x, vert_b.y);
+            rlTexCoord3f(coord_d.x, coord_b.y, layer as f32); rlVertex2f(vert_d.x, vert_b.y);
+            rlTexCoord3f(coord_d.x, coord_a.y, layer as f32); rlVertex2f(vert_d.x, vert_a.y);
+            rlTexCoord3f(coord_c.x, coord_a.y, layer as f32); rlVertex2f(vert_c.x, vert_a.y);
 
             if draw_middle {
                 // MIDDLE-LEFT QUAD
-                TextureTexCoord(layer, coord_a.x, coord_c.y); rlVertex2f(vert_a.x, vert_c.y);
-                TextureTexCoord(layer, coord_b.x, coord_c.y); rlVertex2f(vert_b.x, vert_c.y);
-                TextureTexCoord(layer, coord_b.x, coord_b.y); rlVertex2f(vert_b.x, vert_b.y);
-                TextureTexCoord(layer, coord_a.x, coord_b.y); rlVertex2f(vert_a.x, vert_b.y);
+                rlTexCoord3f(coord_a.x, coord_c.y, layer as f32); rlVertex2f(vert_a.x, vert_c.y);
+                rlTexCoord3f(coord_b.x, coord_c.y, layer as f32); rlVertex2f(vert_b.x, vert_c.y);
+                rlTexCoord3f(coord_b.x, coord_b.y, layer as f32); rlVertex2f(vert_b.x, vert_b.y);
+                rlTexCoord3f(coord_a.x, coord_b.y, layer as f32); rlVertex2f(vert_a.x, vert_b.y);
 
                 if draw_center {
                     // MIDDLE-CENTER QUAD
-                    TextureTexCoord(layer, coord_b.x, coord_c.y); rlVertex2f(vert_b.x, vert_c.y);
-                    TextureTexCoord(layer, coord_c.x, coord_c.y); rlVertex2f(vert_c.x, vert_c.y);
-                    TextureTexCoord(layer, coord_c.x, coord_b.y); rlVertex2f(vert_c.x, vert_b.y);
-                    TextureTexCoord(layer, coord_b.x, coord_b.y); rlVertex2f(vert_b.x, vert_b.y);
+                    rlTexCoord3f(coord_b.x, coord_c.y, layer as f32); rlVertex2f(vert_b.x, vert_c.y);
+                    rlTexCoord3f(coord_c.x, coord_c.y, layer as f32); rlVertex2f(vert_c.x, vert_c.y);
+                    rlTexCoord3f(coord_c.x, coord_b.y, layer as f32); rlVertex2f(vert_c.x, vert_b.y);
+                    rlTexCoord3f(coord_b.x, coord_b.y, layer as f32); rlVertex2f(vert_b.x, vert_b.y);
                 }
 
                 // MIDDLE-RIGHT QUAD
-                TextureTexCoord(layer, coord_c.x, coord_c.y); rlVertex2f(vert_c.x, vert_c.y);
-                TextureTexCoord(layer, coord_d.x, coord_c.y); rlVertex2f(vert_d.x, vert_c.y);
-                TextureTexCoord(layer, coord_d.x, coord_b.y); rlVertex2f(vert_d.x, vert_b.y);
-                TextureTexCoord(layer, coord_c.x, coord_b.y); rlVertex2f(vert_c.x, vert_b.y);
+                rlTexCoord3f(coord_c.x, coord_c.y, layer as f32); rlVertex2f(vert_c.x, vert_c.y);
+                rlTexCoord3f(coord_d.x, coord_c.y, layer as f32); rlVertex2f(vert_d.x, vert_c.y);
+                rlTexCoord3f(coord_d.x, coord_b.y, layer as f32); rlVertex2f(vert_d.x, vert_b.y);
+                rlTexCoord3f(coord_c.x, coord_b.y, layer as f32); rlVertex2f(vert_c.x, vert_b.y);
             }
 
             // BOTTOM-LEFT QUAD
-            TextureTexCoord(layer, coord_a.x, coord_d.y); rlVertex2f(vert_a.x, vert_d.y);
-            TextureTexCoord(layer, coord_b.x, coord_d.y); rlVertex2f(vert_b.x, vert_d.y);
-            TextureTexCoord(layer, coord_b.x, coord_c.y); rlVertex2f(vert_b.x, vert_c.y);
-            TextureTexCoord(layer, coord_a.x, coord_c.y); rlVertex2f(vert_a.x, vert_c.y);
+            rlTexCoord3f(coord_a.x, coord_d.y, layer as f32); rlVertex2f(vert_a.x, vert_d.y);
+            rlTexCoord3f(coord_b.x, coord_d.y, layer as f32); rlVertex2f(vert_b.x, vert_d.y);
+            rlTexCoord3f(coord_b.x, coord_c.y, layer as f32); rlVertex2f(vert_b.x, vert_c.y);
+            rlTexCoord3f(coord_a.x, coord_c.y, layer as f32); rlVertex2f(vert_a.x, vert_c.y);
 
             if draw_center {
                 // BOTTOM-CENTER QUAD
-                TextureTexCoord(layer, coord_b.x, coord_d.y); rlVertex2f(vert_b.x, vert_d.y);
-                TextureTexCoord(layer, coord_c.x, coord_d.y); rlVertex2f(vert_c.x, vert_d.y);
-                TextureTexCoord(layer, coord_c.x, coord_c.y); rlVertex2f(vert_c.x, vert_c.y);
-                TextureTexCoord(layer, coord_b.x, coord_c.y); rlVertex2f(vert_b.x, vert_c.y);
+                rlTexCoord3f(coord_b.x, coord_d.y, layer as f32); rlVertex2f(vert_b.x, vert_d.y);
+                rlTexCoord3f(coord_c.x, coord_d.y, layer as f32); rlVertex2f(vert_c.x, vert_d.y);
+                rlTexCoord3f(coord_c.x, coord_c.y, layer as f32); rlVertex2f(vert_c.x, vert_c.y);
+                rlTexCoord3f(coord_b.x, coord_c.y, layer as f32); rlVertex2f(vert_b.x, vert_c.y);
             }
 
             // BOTTOM-RIGHT QUAD
-            TextureTexCoord(layer, coord_c.x, coord_d.y); rlVertex2f(vert_c.x, vert_d.y);
-            TextureTexCoord(layer, coord_d.x, coord_d.y); rlVertex2f(vert_d.x, vert_d.y);
-            TextureTexCoord(layer, coord_d.x, coord_c.y); rlVertex2f(vert_d.x, vert_c.y);
-            TextureTexCoord(layer, coord_c.x, coord_c.y); rlVertex2f(vert_c.x, vert_c.y);
+            rlTexCoord3f(coord_c.x, coord_d.y, layer as f32); rlVertex2f(vert_c.x, vert_d.y);
+            rlTexCoord3f(coord_d.x, coord_d.y, layer as f32); rlVertex2f(vert_d.x, vert_d.y);
+            rlTexCoord3f(coord_d.x, coord_c.y, layer as f32); rlVertex2f(vert_d.x, vert_c.y);
+            rlTexCoord3f(coord_c.x, coord_c.y, layer as f32); rlVertex2f(vert_c.x, vert_c.y);
         } else if n_patch_info.layout == NPatchLayout::ThreePatchVertical as i32 {
             // TOP QUAD
-            TextureTexCoord(layer, coord_a.x, coord_b.y); rlVertex2f(vert_a.x, vert_b.y);
-            TextureTexCoord(layer, coord_d.x, coord_b.y); rlVertex2f(vert_d.x, vert_b.y);
-            TextureTexCoord(layer, coord_d.x, coord_a.y); rlVertex2f(vert_d.x, vert_a.y);
-            TextureTexCoord(layer, coord_a.x, coord_a.y); rlVertex2f(vert_a.x, vert_a.y);
+            rlTexCoord3f(coord_a.x, coord_b.y, layer as f32); rlVertex2f(vert_a.x, vert_b.y);
+            rlTexCoord3f(coord_d.x, coord_b.y, layer as f32); rlVertex2f(vert_d.x, vert_b.y);
+            rlTexCoord3f(coord_d.x, coord_a.y, layer as f32); rlVertex2f(vert_d.x, vert_a.y);
+            rlTexCoord3f(coord_a.x, coord_a.y, layer as f32); rlVertex2f(vert_a.x, vert_a.y);
 
             if draw_center {
                 // MIDDLE QUAD
-                TextureTexCoord(layer, coord_a.x, coord_c.y); rlVertex2f(vert_a.x, vert_c.y);
-                TextureTexCoord(layer, coord_d.x, coord_c.y); rlVertex2f(vert_d.x, vert_c.y);
-                TextureTexCoord(layer, coord_d.x, coord_b.y); rlVertex2f(vert_d.x, vert_b.y);
-                TextureTexCoord(layer, coord_a.x, coord_b.y); rlVertex2f(vert_a.x, vert_b.y);
+                rlTexCoord3f(coord_a.x, coord_c.y, layer as f32); rlVertex2f(vert_a.x, vert_c.y);
+                rlTexCoord3f(coord_d.x, coord_c.y, layer as f32); rlVertex2f(vert_d.x, vert_c.y);
+                rlTexCoord3f(coord_d.x, coord_b.y, layer as f32); rlVertex2f(vert_d.x, vert_b.y);
+                rlTexCoord3f(coord_a.x, coord_b.y, layer as f32); rlVertex2f(vert_a.x, vert_b.y);
             }
 
             // BOTTOM QUAD
-            TextureTexCoord(layer, coord_a.x, coord_d.y); rlVertex2f(vert_a.x, vert_d.y);
-            TextureTexCoord(layer, coord_d.x, coord_d.y); rlVertex2f(vert_d.x, vert_d.y);
-            TextureTexCoord(layer, coord_d.x, coord_c.y); rlVertex2f(vert_d.x, vert_c.y);
-            TextureTexCoord(layer, coord_a.x, coord_c.y); rlVertex2f(vert_a.x, vert_c.y);
+            rlTexCoord3f(coord_a.x, coord_d.y, layer as f32); rlVertex2f(vert_a.x, vert_d.y);
+            rlTexCoord3f(coord_d.x, coord_d.y, layer as f32); rlVertex2f(vert_d.x, vert_d.y);
+            rlTexCoord3f(coord_d.x, coord_c.y, layer as f32); rlVertex2f(vert_d.x, vert_c.y);
+            rlTexCoord3f(coord_a.x, coord_c.y, layer as f32); rlVertex2f(vert_a.x, vert_c.y);
         } else if n_patch_info.layout == NPatchLayout::ThreePatchHorizontal as i32 {
             // LEFT QUAD
-            TextureTexCoord(layer, coord_a.x, coord_d.y); rlVertex2f(vert_a.x, vert_d.y);
-            TextureTexCoord(layer, coord_b.x, coord_d.y); rlVertex2f(vert_b.x, vert_d.y);
-            TextureTexCoord(layer, coord_b.x, coord_a.y); rlVertex2f(vert_b.x, vert_a.y);
-            TextureTexCoord(layer, coord_a.x, coord_a.y); rlVertex2f(vert_a.x, vert_a.y);
+            rlTexCoord3f(coord_a.x, coord_d.y, layer as f32); rlVertex2f(vert_a.x, vert_d.y);
+            rlTexCoord3f(coord_b.x, coord_d.y, layer as f32); rlVertex2f(vert_b.x, vert_d.y);
+            rlTexCoord3f(coord_b.x, coord_a.y, layer as f32); rlVertex2f(vert_b.x, vert_a.y);
+            rlTexCoord3f(coord_a.x, coord_a.y, layer as f32); rlVertex2f(vert_a.x, vert_a.y);
 
             if draw_center {
                 // CENTER QUAD
-                TextureTexCoord(layer, coord_b.x, coord_d.y); rlVertex2f(vert_b.x, vert_d.y);
-                TextureTexCoord(layer, coord_c.x, coord_d.y); rlVertex2f(vert_c.x, vert_d.y);
-                TextureTexCoord(layer, coord_c.x, coord_a.y); rlVertex2f(vert_c.x, vert_a.y);
-                TextureTexCoord(layer, coord_b.x, coord_a.y); rlVertex2f(vert_b.x, vert_a.y);
+                rlTexCoord3f(coord_b.x, coord_d.y, layer as f32); rlVertex2f(vert_b.x, vert_d.y);
+                rlTexCoord3f(coord_c.x, coord_d.y, layer as f32); rlVertex2f(vert_c.x, vert_d.y);
+                rlTexCoord3f(coord_c.x, coord_a.y, layer as f32); rlVertex2f(vert_c.x, vert_a.y);
+                rlTexCoord3f(coord_b.x, coord_a.y, layer as f32); rlVertex2f(vert_b.x, vert_a.y);
             }
 
             // RIGHT QUAD
-            TextureTexCoord(layer, coord_c.x, coord_d.y); rlVertex2f(vert_c.x, vert_d.y);
-            TextureTexCoord(layer, coord_d.x, coord_d.y); rlVertex2f(vert_d.x, vert_d.y);
-            TextureTexCoord(layer, coord_d.x, coord_a.y); rlVertex2f(vert_d.x, vert_a.y);
-            TextureTexCoord(layer, coord_c.x, coord_a.y); rlVertex2f(vert_c.x, vert_a.y);
+            rlTexCoord3f(coord_c.x, coord_d.y, layer as f32); rlVertex2f(vert_c.x, vert_d.y);
+            rlTexCoord3f(coord_d.x, coord_d.y, layer as f32); rlVertex2f(vert_d.x, vert_d.y);
+            rlTexCoord3f(coord_d.x, coord_a.y, layer as f32); rlVertex2f(vert_d.x, vert_a.y);
+            rlTexCoord3f(coord_c.x, coord_a.y, layer as f32); rlVertex2f(vert_c.x, vert_a.y);
         }
 
         rlEnd();
@@ -1132,10 +1136,6 @@ pub unsafe fn init_missing_texture() {
     gl::BindTexture(gl::TEXTURE_2D, 0);
 
     MISSING_TEXTURE = Texture { kind: TextureKind::Texture2D, id: texture_id, width: 32, height: 32, format: 7, mipmaps: 1 };
-}
-
-unsafe fn TextureTexCoord(layer: i32, u: f32, v: f32) {
-    rlTexCoord3f(u, v, layer as f32);
 }
 
 pub fn DrawTextureArray(texture: &Texture, layer: i32, x: i32, y: i32, tint: Color) {
