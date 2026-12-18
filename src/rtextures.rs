@@ -783,10 +783,10 @@ pub fn DrawTexturePro(
     rotation: f32,
     tint: Color,
 ) {
-    DrawTextureProLayer(texture, None, source, dest, origin, rotation, tint);
+    DrawTextureProLayer(texture, 0, source, dest, origin, rotation, tint);
 }
 
-fn DrawTextureProLayer(texture: &Texture, layer: Option<i32>, source: Rectangle, dest: Rectangle,
+fn DrawTextureProLayer(texture: &Texture, layer: i32, source: Rectangle, dest: Rectangle,
     origin: Vector2, rotation: f32, tint: Color)
 {
     if texture.id == 0 {
@@ -842,7 +842,7 @@ fn DrawTextureProLayer(texture: &Texture, layer: Option<i32>, source: Rectangle,
     }
 
     unsafe {
-        if layer.is_some() { rlSetTextureArray(texture.id); } else { rlSetTexture(texture.id); }
+        if texture.kind == TextureKind::Texture2D { rlSetTexture(texture.id); } else { rlSetTextureArray(texture.id); }
         rlBegin(RL_QUADS);
         rlColor4ub(tint.r, tint.g, tint.b, tint.a);
 
@@ -887,10 +887,10 @@ pub unsafe fn DrawTextureNPatch(
     rotation: f32,
     tint: Color,
 ) {
-    DrawTextureNPatchLayer(texture, None, n_patch_info, dest, origin, rotation, tint);
+    DrawTextureNPatchLayer(texture, 0, n_patch_info, dest, origin, rotation, tint);
 }
 
-unsafe fn DrawTextureNPatchLayer(texture: &Texture, layer: Option<i32>, n_patch_info: NPatchInfo,
+unsafe fn DrawTextureNPatchLayer(texture: &Texture, layer: i32, n_patch_info: NPatchInfo,
     dest: Rectangle, origin: Vector2, rotation: f32, tint: Color)
 {
     if texture.id > 0 {
@@ -953,7 +953,7 @@ unsafe fn DrawTextureNPatchLayer(texture: &Texture, layer: Option<i32>, n_patch_
         );
         let coord_d = Vector2::new((source.x + source.width) / width, (source.y + source.height) / height);
 
-        if layer.is_some() { rlSetTextureArray(texture.id); } else { rlSetTexture(texture.id); }
+        if texture.kind == TextureKind::Texture2D { rlSetTexture(texture.id); } else { rlSetTextureArray(texture.id); }
         rlPushMatrix();
         rlTranslatef(dest.x, dest.y, 0.0);
         rlRotatef(rotation, 0.0, 0.0, 1.0);
@@ -1134,8 +1134,8 @@ pub unsafe fn init_missing_texture() {
     MISSING_TEXTURE = Texture { kind: TextureKind::Texture2D, id: texture_id, width: 32, height: 32, format: 7, mipmaps: 1 };
 }
 
-unsafe fn TextureTexCoord(layer: Option<i32>, u: f32, v: f32) {
-    rlTexCoord3f(u, v, layer.unwrap_or(0) as f32);
+unsafe fn TextureTexCoord(layer: i32, u: f32, v: f32) {
+    rlTexCoord3f(u, v, layer as f32);
 }
 
 pub fn DrawTextureArray(texture: &Texture, layer: i32, x: i32, y: i32, tint: Color) {
@@ -1152,10 +1152,10 @@ pub fn DrawTextureArrayRec(texture: &Texture, layer: i32, source: Rectangle, pos
     DrawTextureArrayPro(texture, layer, source, Rectangle::new(position.x, position.y, source.width.abs(), source.height.abs()), Vector2::ZERO, 0.0, tint);
 }
 pub fn DrawTextureArrayPro(texture: &Texture, layer: i32, source: Rectangle, dest: Rectangle, origin: Vector2, rotation: f32, tint: Color) {
-    DrawTextureProLayer(texture, Some(layer), source, dest, origin, rotation, tint);
+    DrawTextureProLayer(texture, layer, source, dest, origin, rotation, tint);
 }
 pub unsafe fn DrawTextureArrayNPatch(texture: &Texture, layer: i32, info: NPatchInfo, dest: Rectangle, origin: Vector2, rotation: f32, tint: Color) {
-    DrawTextureNPatchLayer(texture, Some(layer), info, dest, origin, rotation, tint);
+    DrawTextureNPatchLayer(texture, layer, info, dest, origin, rotation, tint);
 }
 
 #[cfg(test)]
