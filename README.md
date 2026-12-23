@@ -14,105 +14,49 @@ library by path (`raylib = { package = "raylib-rs", path = ".." }`):
 ```
 cd raylib-examples
 cargo run --example texture_demo
-<<<<<<< HEAD
-```
-=======
 ```
 
-## Texture arrays
+# 2D texture arrays are the canonical 2D texture representation
 
-`Texture` represents both ordinary 2D textures and 2D texture arrays. Arrays require
-desktop OpenGL 3.3/4.3 or OpenGL ES3. ES2 builds compile the same API, but array
-creation returns an invalid default texture with a warning.
+Every sampled 2D texture owned by the renderer (file/memory textures, font and shape
+textures, default/missing textures, render-target color textures, and texture-backed
+depth attachments) is backed by `GL_TEXTURE_2D_ARRAY`. An ordinary texture is one
+layer. `Texture.layer` is the positive layer count; `Texture::default()` has one
+layer, ordinary loaders set 1, and `textures::load_texture_array_from_images` sets
+the number of supplied images. Deserializing a `Texture` payload that predates the
+`layer` field also yields 1. `IsTextureValid` rejects `layer <= 0`.
 
-```rust,no_run
-use raylib::{textures, types::{Color, TextureKind}};
+Raw array data is mip-major: all layers of mip 0, then all layers of mip 1, and so
+on. Each layer must have identical dimensions, pixel format, and mip count. A single
+image's mip chain is the same layout with one layer. The shared checked layout helper
+(`src/texture_layout.rs`) owns mip sizes, byte offsets, layer/rectangle checks, and
+overflow rejection used by validation and pointer advancement.
 
-// Open the window/context first. All files must decode to matching dimensions,
-// pixel formats and mipmap counts.
-let mut floors = textures::load_texture_array(&[
-    "raylib-examples/resources/floors/floors_16.png",
-    "raylib-examples/resources/floors/floors_17.png",
-]);
-assert_eq!(floors.kind, TextureKind::Texture2DArray { slices: 2 });
-// Between begin_drawing() and end_drawing():
-textures::draw_texture_array(&floors, 0, 0, 0, Color::WHITE);
-textures::draw_texture_array(&floors, 1, 32, 0, Color::WHITE);
-// Unload before closing the graphics context.
-floors.unload_texture();
-```
+The third vertex texture coordinate is an unnormalized layer index: `(u, v, layer)`.
+`rlVertexBuffer.texcoords` is three `f32` per vertex and the built-in `vertexTexCoord`
+attribute is `vec3`. `rlTexCoord2f` explicitly selects layer 0; use `rlTexCoord3f` for
+an explicit layer. Generic vertex layouts that still supply two components leave the
+layer at zero but cannot select other layers. The five ordinary draw functions keep
+their signatures and draw layer 0; their `draw_texture_array*` counterparts
+(`draw_texture_array`, `draw_texture_array_v`, `draw_texture_array_ex`,
+`draw_texture_array_rec`, and `draw_texture_array_pro`) take `layer` directly after
+the texture argument, and `RaylibDraw` exposes the same methods.
 
-`Texture::load_texture_array_from_images(&images)` also uploads existing images.
-Slices must use an uncompressed format supported by the backend. Each image must
-contain all bytes for its declared mip levels; invalid or mismatched input fails
-before upload. Array layers use zero-based `i32` indices.
+**Breaking shader migration:** custom shaders that sample an ordinary 2D texture must
+declare `in vec3 fragTexCoord` (or the ES2 `varying vec3`), declare a 2D-array sampler
+such as `uniform sampler2DArray texture0`, and sample with all three coordinates:
+`texture(texture0, fragTexCoord)`. Names, texture slots, `rlSetUniformSampler` units,
+and integer sampler uploads are unchanged. There is deliberately no `sampler2D`
+fallback. Cubemaps are not arrays: they keep `GL_TEXTURE_CUBE_MAP`, face APIs, and
+`samplerCube` shaders. Renderbuffers remain renderbuffers. `draw_texture_n_patch` keeps
+its API and draws layer 0.
 
-The `draw_texture_array`, `_v`, `_ex`, `_rec`, `_pro` and `_n_patch` functions and
-`RaylibDraw` methods take `&Texture`, then `layer`, then the ordinary drawing
-arguments. Consecutive sprites from the same array share a draw record even when
-their layers differ. Switching objects, targets or primitive modes splits records;
-capacity limits and renderer state changes can flush a batch.
-
-Use `update_texture_layer` or `update_texture_layer_rec` for array updates. Ordinary
-updates, readback, shape textures and font atlases accept 2D textures only. Drawing
-with the wrong helper or an invalid layer returns without drawing. Filtering,
-wrapping, mipmap generation, validity queries and unloading work with both kinds.
-Updates and texture state changes flush queued drawing before changing the resource.
-Mipmap generation retains the slice count; update base pixels before regenerating
-mipmaps if mipmapped sampling should reflect the update.
-
-Run from the `raylib-examples` directory:
-
-```text
-cd raylib-examples
-cargo run --example texture_array_floors
-cargo run --example texture_array_batching
-```
-
-The gallery covers all drawing helpers, cropping, flips, rotation, layer updates,
-grayscale and mixed drawing. SPACE changes its patch color. The stress test starts
-with 25,000 sprites; SPACE switches to separate 2D textures, and UP/DOWN adjusts the
-count. Both explicitly convert the mixed grayscale/RGB/RGBA floor PNGs to RGBA
-before creating the full array. The gallery also loads a matching grayscale subset
-through the path API. The source PNGs remain unchanged.
-
-For finite runs and GPU validation (example commands run from `raylib-examples`;
-the test runs from the repository root):
-
-```text
-cd raylib-examples
-cargo run --example texture_array_floors -- --frames=3 --screenshot=target/texture-array-floors.png
-cargo run --example texture_array_batching -- --frames=3
-cargo run --example texture_array_batching -- --frames=3 --2d
-
-cd ..
-cargo test --test texture_array_gpu -- --ignored
-```
-
-### Layout and shader compatibility
-
-`Texture` retains `#[repr(C)]` and its original fields, with an appended `kind:
-TextureKind`. This changes its binary layout and serialized representation. Update
-struct literals to specify `kind` (or use `..Texture::default()`) and rebuild binary
-consumers. `Texture2D`, `TextureCubemap` and `RaylibTexture2D` remain compatibility
-names and do not constrain kind. Cloning/copying a texture still shares a GPU object;
-unload it only once. `RenderTexture.depth` retains its explicit renderbuffer metadata
-and deletion path.
-
-Low-level `rlVertexBuffer.texcoords` now stores three floats per vertex: `(u, v,
-layer)`. `rlTexCoord3f` specifies all three; `rlTexCoord2f` supplies layer zero.
-`rlDrawCall.textureTarget` records `GL_TEXTURE_2D` or `GL_TEXTURE_2D_ARRAY`. Code that
-reads or constructs batch buffers must update its allocations, indexing and vertex
-attribute sizes. Mesh UV layouts remain unchanged.
-
-The desktop/ES3 default vertex shader takes `vec3 vertexTexCoord`, passes the
-existing `vec2 fragTexCoord` and `vec4 fragColor`, and adds `flat out float fragLayer`.
-Existing custom shaders taking `vec2 vertexTexCoord` remain compatible with batch
-attributes. The renderer chooses its ordinary or array default fragment program per
-draw record. Explicit custom shaders remain selected; to draw arrays they must use
-a compatible `sampler2DArray texture0` and layer input. `Shader::set_shader_value_texture`
-also accepts arrays for additional sampler slots and binds their correct target.
-
-Compressed array uploads, array readback, array framebuffer attachments and expanded
-cubemap modeling are not implemented.
->>>>>>> 8a13483 (minor: add hsv tests and update AGENTS.md & README.md)
+OpenGL 3.3/4.3 and GLES3 use core array textures and `FramebufferTextureLayer`. A pure
+OpenGL ES 2.0 build requires `GL_NV_texture_array` with `TexImage3DNV`,
+`TexSubImage3DNV`, `CompressedTexImage3DNV`, `CompressedTexSubImage3DNV`, and
+`FramebufferTextureLayerNV`; its default shaders use the extension enable,
+`sampler2DArrayNV`, and `texture2DArrayNV`. A context without that usable extension
+fails `init_window` before default GL objects are created, rolls back the SDL
+window/context, and leaves `is_window_ready()` false. Applications can report the
+requirement with `core::is_texture_array_supported()` (or the low-level
+`rlgl::rlIsTextureArraySupported()`), including after failed initialization.

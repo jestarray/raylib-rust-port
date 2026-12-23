@@ -88,6 +88,7 @@ pub struct RaylibBuilder<'a> {
     window_mouse_passthrough: bool,
     borderless_windowed_mode: bool,
     interlaced_hint: bool,
+    debug_gl: bool,
     log_level: TraceLogLevel,
     width: i32,
     height: i32,
@@ -202,6 +203,11 @@ impl<'a> RaylibBuilder<'a> {
         self
     }
 
+    pub const fn debug_gl_hint(&mut self) -> &mut Self {
+        self.debug_gl = true;
+        self
+    }
+
     /// Sets the window's width.
     pub const fn width(&mut self, w: i32) -> &mut Self {
         self.width = w;
@@ -281,6 +287,10 @@ impl<'a> RaylibBuilder<'a> {
         }
         if self.interlaced_hint {
             flags |= FLAG_INTERLACED_HINT as u32;
+        }
+
+        if self.debug_gl {
+            flags |= FLAG_GL_CONTEXT_DEBUG as u32;
         }
 
         set_config_flags(flags);
