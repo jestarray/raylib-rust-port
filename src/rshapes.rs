@@ -29,6 +29,7 @@ pub static mut texShapes: Texture2D = Texture2D {
     height: 1,
     mipmaps: 1,
     format: 7,
+    layer: 1,
 };
 pub static mut texShapesRec: Rectangle = Rectangle {
     x: 0.0,
@@ -52,7 +53,7 @@ pub unsafe fn SetShapesTexture(texture: Texture2D, rec: Rectangle)
     // it can break the rendering of all shapes if misused
     if (texture.id == 0) || (rec.width == 0.0) || (rec.height == 0.0)
     {
-        texShapes = Texture2D { id: 1, width: 1, height: 1, mipmaps: 1, format: 7 };
+        texShapes = Texture2D { id: 1, width: 1, height: 1, mipmaps: 1, format: 7, layer: 1 };
         texShapesRec = Rectangle { x: 0.0, y: 0.0, width: 1.0, height: 1.0 };
     }
     else

@@ -79,7 +79,7 @@ pub unsafe fn LoadFontEx(fileName: &str, fontSize: i32, codepoints: Option<&[i32
         baseSize: 0,
         glyphCount: 0,
         glyphPadding: 0,
-        texture: Texture { id: 0, width: 0, height: 0, mipmaps: 0, format: 0 },
+        texture: Texture { id: 0, width: 0, height: 0, mipmaps: 0, format: 0, layer: 1 },
         recs: Vec::new(),
         glyphs: Vec::new(),
     };
@@ -561,6 +561,7 @@ static mut DEFAULT_FONT: Font = Font {
         height: 0,
         mipmaps: 0,
         format: 0,
+        layer: 1,
     },
     recs: Vec::new(),
     glyphs: Vec::new(),

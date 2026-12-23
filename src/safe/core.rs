@@ -85,6 +85,20 @@ pub fn is_window_ready() -> bool {
     unsafe { IsWindowReady() }
 }
 
+/// Whether the current GL context has a usable 2D texture array backend.
+/// Desktop GL and GLES3 always do. A pure ES2 context needs
+/// `GL_NV_texture_array` and all of its required entry points; `init_window`
+/// leaves the window not ready when that requirement is missing.
+pub fn is_texture_array_supported() -> bool {
+    crate::rlgl::rlIsTextureArraySupported()
+}
+
+/// Maximum number of 2D array layers accepted by the current context (zero
+/// when texture arrays are unavailable).
+pub fn get_max_array_texture_layers() -> i32 {
+    crate::rlgl::rlGetMaxArrayTextureLayers()
+}
+
 pub fn is_window_fullscreen() -> bool {
     unsafe { IsWindowFullscreen() }
 }

@@ -34,6 +34,8 @@ pub mod types;
 // Keeping the modules declared (rather than deleting these lines) is what lets the wrappers
 // name them as `crate::rcore::...`; a private module is still nameable inside the crate but
 // invisible to downstream crates, which is what keeps the `unsafe` functions out of reach.
+mod texture_layout;
+
 #[allow(dead_code)] // not every raw constant/alias is consumed by the wrappers
 mod rcore;
 #[allow(dead_code)]

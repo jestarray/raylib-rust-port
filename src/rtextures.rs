@@ -19,7 +19,8 @@ use crate::rcore::LoadFileData;
 use crate::rlgl::{rlFramebufferAttachTextureType::*, rlNormal3f};
 use crate::rlgl::rlFramebufferAttachType::*;
 use crate::rlgl::{rlReadScreenPixels, rlUnloadFramebuffer};
-use crate::rlgl::{RL_QUADS, RL_TEXTURE_FILTER_ANISOTROPIC, RL_TEXTURE_FILTER_LINEAR, RL_TEXTURE_FILTER_LINEAR_MIP_NEAREST, RL_TEXTURE_FILTER_MIP_LINEAR, RL_TEXTURE_FILTER_MIP_NEAREST, RL_TEXTURE_FILTER_NEAREST, RL_TEXTURE_MAG_FILTER, RL_TEXTURE_MIN_FILTER, RL_TEXTURE_WRAP_CLAMP, RL_TEXTURE_WRAP_MIRROR_CLAMP, RL_TEXTURE_WRAP_MIRROR_REPEAT, RL_TEXTURE_WRAP_REPEAT, RL_TEXTURE_WRAP_S, RL_TEXTURE_WRAP_T, rlBegin, rlColor4ub, rlDisableFramebuffer, rlEnableFramebuffer, rlEnd, rlFramebufferAttach, rlFramebufferComplete, rlGenTextureMipmaps, rlLoadFramebuffer, rlLoadTexture, rlLoadTextureDepth, rlPopMatrix, rlPushMatrix, rlReadTexturePixels, rlRotatef, rlSetTexture, rlTexCoord2f, rlTextureParameters, rlTranslatef, rlUnloadTexture, rlUpdateTexture, rlVertex2f};
+use crate::rlgl::{RL_QUADS, RL_TEXTURE_FILTER_ANISOTROPIC, RL_TEXTURE_FILTER_LINEAR, RL_TEXTURE_FILTER_LINEAR_MIP_NEAREST, RL_TEXTURE_FILTER_MIP_LINEAR, RL_TEXTURE_FILTER_MIP_NEAREST, RL_TEXTURE_FILTER_NEAREST, RL_TEXTURE_MAG_FILTER, RL_TEXTURE_MIN_FILTER, RL_TEXTURE_WRAP_CLAMP, RL_TEXTURE_WRAP_MIRROR_CLAMP, RL_TEXTURE_WRAP_MIRROR_REPEAT, RL_TEXTURE_WRAP_REPEAT, RL_TEXTURE_WRAP_S, RL_TEXTURE_WRAP_T, rlBegin, rlColor4ub, rlDisableFramebuffer, rlEnableFramebuffer, rlEnd, rlFramebufferAttach, rlFramebufferComplete, rlGenTextureMipmaps, rlLoadFramebuffer, rlLoadTexture, rlLoadTextureArray, rlLoadTextureDepth, rlPopMatrix, rlPushMatrix, rlReadTexturePixelsLayer, rlRotatef, rlSetTexture, rlTexCoord3f, rlTexCoord2f, rlTextureParameters, rlTranslatef, rlUnloadTexture, rlUpdateTextureLayer, rlVertex2f};
+use crate::texture_layout::{checked_update_rectangle, texture_data_size_checked, texture_layout, TextureLayout};
 use crate::types::{RenderTexture2D, TextureFilter, TextureWrap};
 use crate::types::{Color, Image, NPatchInfo, NPatchLayout, PixelFormat, Rectangle, Texture, Texture2D, Vector2};
 use std::ffi::c_void;
@@ -28,60 +29,14 @@ use image::ImageReader;
 use log::{info, warn};
 use crate::types::PixelFormat::*;
 
+/// Get the byte size of one mip level for one layer.
+/// Invalid sizes, unknown formats, arithmetic overflow, and sizes beyond the
+/// OpenGL 32-bit size range return 0. This and rlgl use the same checked layout
+/// helper so validation, allocation, and pointer advancement agree.
 #[allow(non_snake_case)]
 pub fn GetPixelDataSize(width: i32, height: i32, format: i32) -> i32
 {
-    let mut dataSize = 0;       // Size in bytes
-    let mut bpp = 0;            // Bits per pixel
-
-    match format
-    {
-        f if f == PIXELFORMAT_UNCOMPRESSED_GRAYSCALE as i32 => bpp = 8,
-        f if f == PIXELFORMAT_UNCOMPRESSED_GRAY_ALPHA as i32 ||
-             f == PIXELFORMAT_UNCOMPRESSED_R5G6B5 as i32 ||
-             f == PIXELFORMAT_UNCOMPRESSED_R5G5B5A1 as i32 ||
-             f == PIXELFORMAT_UNCOMPRESSED_R4G4B4A4 as i32 => bpp = 16,
-        f if f == PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 as i32 => bpp = 32,
-        f if f == PIXELFORMAT_UNCOMPRESSED_R8G8B8 as i32 => bpp = 24,
-        f if f == PIXELFORMAT_UNCOMPRESSED_R32 as i32 => bpp = 32,
-        f if f == PIXELFORMAT_UNCOMPRESSED_R32G32B32 as i32 => bpp = 32*3,
-        f if f == PIXELFORMAT_UNCOMPRESSED_R32G32B32A32 as i32 => bpp = 32*4,
-        f if f == PIXELFORMAT_UNCOMPRESSED_R16 as i32 => bpp = 16,
-        f if f == PIXELFORMAT_UNCOMPRESSED_R16G16B16 as i32 => bpp = 16*3,
-        f if f == PIXELFORMAT_UNCOMPRESSED_R16G16B16A16 as i32 => bpp = 16*4,
-        f if f == PIXELFORMAT_COMPRESSED_DXT1_RGB as i32 ||
-             f == PIXELFORMAT_COMPRESSED_DXT1_RGBA as i32 ||
-             f == PIXELFORMAT_COMPRESSED_ETC1_RGB as i32 ||
-             f == PIXELFORMAT_COMPRESSED_ETC2_RGB as i32 ||
-             f == PIXELFORMAT_COMPRESSED_PVRT_RGB as i32 ||
-             f == PIXELFORMAT_COMPRESSED_PVRT_RGBA as i32 => bpp = 4,
-        f if f == PIXELFORMAT_COMPRESSED_DXT3_RGBA as i32 ||
-             f == PIXELFORMAT_COMPRESSED_DXT5_RGBA as i32 ||
-             f == PIXELFORMAT_COMPRESSED_ETC2_EAC_RGBA as i32 ||
-             f == PIXELFORMAT_COMPRESSED_ASTC_4x4_RGBA as i32 => bpp = 8,
-        f if f == PIXELFORMAT_COMPRESSED_ASTC_8x8_RGBA as i32 => bpp = 2,
-        _ => {}
-    }
-
-    let dataSizeBytes = (width as u64).wrapping_mul(height as u64).wrapping_mul(bpp as u64) >> 3;  // Get size in bytes (dividing by 8)
-
-    if dataSizeBytes < i32::MAX as u64
-    {
-        dataSize = dataSizeBytes as i32;
-
-        // Most compressed formats works on 4x4 blocks,
-        // if texture is smaller, minimum dataSize is 8 or 16
-        if (width < 4) && (height < 4)
-        {
-            if (format >= PIXELFORMAT_COMPRESSED_DXT1_RGB as i32) && (format < PIXELFORMAT_COMPRESSED_DXT3_RGBA as i32) { dataSize = 8; }
-            else if (format >= PIXELFORMAT_COMPRESSED_DXT3_RGBA as i32) && (format < PIXELFORMAT_COMPRESSED_ASTC_8x8_RGBA as i32) { dataSize = 16; }
-        }
-    }
-
-    // NOTE: In case required image data larger than 2GB, no memory allocated at all (NULL)
-    if dataSize == 0 { eprintln!("Requested image size is larger than 2GB, it can not be allocated"); }
-
-    return dataSize;
+    return crate::texture_layout::texture_data_size_checked(width, height, format).unwrap_or(0) as i32;
 }
 
 /// Create an independently owned image from a rectangle in another image.
@@ -95,37 +50,34 @@ pub unsafe fn ImageFromImage(image: &Image, rec: Rectangle) -> Image
 {
     let mut result = Image::default();
 
-    // Security check to avoid program crash
-    if (image.is_data_null() || (image.width == 0) || (image.height == 0)) { return result; }
+    // Validate the complete backing image before reading a rectangle from it.
+    if !IsImageValid(image) { warn!("IMAGE: ImageFromImage(), image data is not valid"); return result; }
 
-    if (image.format < PIXELFORMAT_COMPRESSED_DXT1_RGB as i32)
+    if image.format < PIXELFORMAT_COMPRESSED_DXT1_RGB as i32
     {
-        // Basic rectangle validation: size smaller than image size
-        if ((rec.x >= 0.0) && (rec.y >= 0.0) && (rec.width > 0.0) && (rec.height > 0.0) &&
-            ((rec.x as i32 + rec.width as i32) <= image.width) &&
-            ((rec.y as i32 + rec.height as i32) <= image.height))
+        if let Some((x, y, width, height)) = checked_update_rectangle(rec, image.width, image.height)
         {
-            let bytesPerPixel = GetPixelDataSize(1, 1, image.format) as usize;
+            let Some(bytesPerPixel) = texture_data_size_checked(1, 1, image.format) else { return result; };
+            let Some(resultSize) = texture_data_size_checked(width, height, image.format) else { return result; };
 
-            result.width = rec.width as i32;
-            result.height = rec.height as i32;
-            result.data = vec![0; (rec.width *rec.height *bytesPerPixel as f32) as usize];
+            result.width = width;
+            result.height = height;
             result.format = image.format;
             result.mipmaps = 1;
+            result.data = vec![0; resultSize];
 
-            for y in 0..rec.height as i32
+            for row in 0..height
             {
-                unsafe {
-                    let src = &image.data[((y + rec.y as i32)*image.width + rec.x as i32) as usize*bytesPerPixel];
-                    let res = &mut result.data[(y*rec.width as i32) as usize*bytesPerPixel];
-                    std::ptr::copy_nonoverlapping(
-                        src,
-                        res,
-                        rec.width as i32 as usize*bytesPerPixel);
-                }
+                let src = ((y + row) as usize * image.width as usize + x as usize) * bytesPerPixel;
+                let dst = row as usize * width as usize * bytesPerPixel;
+                std::ptr::copy_nonoverlapping(
+                    image.data.as_ptr().add(src),
+                    result.data.as_mut_ptr().add(dst),
+                    width as usize * bytesPerPixel,
+                );
             }
         }
-        else { warn!("IMAGE: ImageToImage(), rectangle provided not valid"); }
+        else { warn!("IMAGE: ImageFromImage(), rectangle provided not valid"); }
     }
     else { warn!("IMAGE: Image manipulation not supported for compressed formats"); }
 
@@ -293,19 +245,17 @@ pub unsafe fn LoadImageFromScreen() -> Image
     return image;
 }
 
-// Check if an image is ready
+// Check if an image is ready: positive dimensions, a known pixel format, a
+// valid mip count, and enough bytes for the complete mip chain. The same
+// checked layout helper used for uploads calculates the required byte count.
 pub fn IsImageValid(image: &Image) -> bool
 {
-    let mut result = false;
-
-    result =
-        ((!image.is_data_null()) &&     // Validate pixel data available
-        (image.width > 0) &&        // Validate image width
-        (image.height > 0) &&       // Validate image height
-        (image.format > 0) &&       // Validate image format
-        (image.mipmaps > 0)); // Validate image mipmaps (at least 1 for basic mipmap level)
-
-    return result;
+    if image.is_data_null() || image.width <= 0 || image.height <= 0 || image.format <= 0 || image.mipmaps <= 0
+    {
+        return false;
+    }
+    let Some(layout) = texture_layout(image.width, image.height, image.format, image.mipmaps, 1) else { return false; };
+    return image.data.len() >= layout.total_size;
 }
 
 pub fn UnloadImage(image: &mut Image) {
@@ -371,11 +321,20 @@ pub fn LoadTexture(file_name: &str) -> Texture {
 }
 
 pub fn LoadTextureFromImage(image: &Image) -> Texture {
-    if image.is_data_null() || image.width <= 0 || image.height <= 0 {
+    // Validate the complete mip chain before passing image.data to GL.
+    if !IsImageValid(image) {
         warn!("IMAGE: Data is not valid to load texture");
-        let width = if image.width > 0 { image.width } else { unsafe { MISSING_TEXTURE.width } };
-        let height = if image.height > 0 { image.height } else { unsafe { MISSING_TEXTURE.height } };
-        return unsafe { Texture { id: MISSING_TEXTURE.id, width, height, mipmaps: 1, format: 0 } };
+        let missing = unsafe { MISSING_TEXTURE };
+        let width = if image.width > 0 { image.width } else { missing.width };
+        let height = if image.height > 0 { image.height } else { missing.height };
+        return Texture {
+            id: missing.id,
+            width,
+            height,
+            mipmaps: 1,
+            format: missing.format,
+            layer: 1,
+        };
     }
     unsafe {
         let id = rlLoadTexture(
@@ -392,15 +351,94 @@ pub fn LoadTextureFromImage(image: &Image) -> Texture {
             height: image.height,
             mipmaps: image.mipmaps,
             format: image.format,
+            layer: 1,
         }
     }
 }
 
-pub fn UnloadTexture(texture: &mut Texture) {
-    unsafe {
-        rlUnloadTexture(texture.id);
-        texture.id = 0;
+/// Build a 2D texture array from one single-layer image per array layer.
+///
+/// Every image must be valid, have the same dimensions, pixel format, and
+/// mipmap count, and contain complete backing data for its mip chain. The
+/// loader interleaves each image's mip chain into mip-major raw array data:
+/// all layers of mip 0, then all layers of mip 1, and so on.
+///
+/// Returns an invalid texture (id 0) and makes no GL calls if validation fails.
+pub fn LoadTextureArrayFromImages(images: &[Image]) -> Texture {
+    let mut invalid = Texture::default();
+    if images.is_empty() {
+        warn!("TEXTURE: Cannot load a texture array from no images");
+        return invalid;
     }
+
+    let Ok(layerCount) = i32::try_from(images.len()) else {
+        warn!("TEXTURE: Texture array layer count does not fit in i32");
+        return invalid;
+    };
+    let first = &images[0];
+    let Some(layout) = texture_layout(first.width, first.height, first.format, first.mipmaps, layerCount) else {
+        warn!("TEXTURE: Texture array images have invalid dimensions, format, mip state, or layer count");
+        return invalid;
+    };
+
+    // Check every layer, including complete backing data for all mips, before
+    // allocating the interleaved buffer or calling GL.
+    for image in images {
+        if image.width != first.width || image.height != first.height ||
+            image.format != first.format || image.mipmaps != first.mipmaps ||
+            image.data.len() < layout.layer_size
+        {
+            warn!("TEXTURE: Texture array images must match dimensions, format, and mip state and have complete data");
+            return invalid;
+        }
+    }
+
+    let Some(rawData) = InterleaveTextureArrayData(images, &layout) else {
+        warn!("TEXTURE: Texture array data could not be interleaved safely");
+        return invalid;
+    };
+
+    let id = unsafe {
+        rlLoadTextureArray(
+            &rawData,
+            first.width,
+            first.height,
+            first.format,
+            first.mipmaps,
+            layerCount,
+        )
+    };
+    invalid = Texture {
+        id,
+        width: first.width,
+        height: first.height,
+        mipmaps: first.mipmaps,
+        format: first.format,
+        layer: layerCount,
+    };
+    invalid
+}
+
+// Copy each image's layer-major mip chain into the raw mip-major array layout.
+// All offsets and sizes come from the already validated shared layout.
+fn InterleaveTextureArrayData(images: &[Image], layout: &TextureLayout) -> Option<Vec<u8>> {
+    let mut rawData = Vec::with_capacity(layout.total_size);
+    for mip in 0..layout.mipmaps {
+        let offset = layout.image_mip_offset(mip)?;
+        let size = layout.mip_size(mip)?;
+        let end = offset.checked_add(size)?;
+        for image in images {
+            rawData.extend_from_slice(image.data.get(offset..end)?);
+        }
+    }
+    (rawData.len() == layout.total_size).then_some(rawData)
+}
+
+pub fn UnloadTexture(texture: &mut Texture) {
+    if texture.id != 0 {
+        unsafe { rlUnloadTexture(texture.id); }
+    }
+    texture.id = 0;
 }
 
 // Check if render texture is valid (loaded in GPU)
@@ -434,11 +472,59 @@ pub unsafe fn UnloadRenderTexture(target: RenderTexture2D)
 
 // Update GPU texture with new data
 // NOTE 1: pixels data must match texture.format
-// NOTE 2: pixels data must contain at least as many pixels as texture
+// NOTE 2: pixels is layer-contiguous: one complete base level for layer 0,
+//         then one for layer 1, and so on. All layers are updated.
 pub unsafe fn UpdateTexture(texture: Texture2D, pixels: &[u8])
 {
-    rlUpdateTexture(
+    if texture.id == 0 { return; }
+    let Some(layout) = texture_layout(texture.width, texture.height, texture.format, 1, texture.layer) else {
+        warn!("TEXTURE: Update rejected: invalid texture dimensions, format, or layer count");
+        return;
+    };
+    let Some(required) = layout.layer_contiguous_base_size() else {
+        warn!("TEXTURE: Update rejected: layer data size overflow");
+        return;
+    };
+    if pixels.len() < required {
+        warn!("TEXTURE: Update rejected: pixel buffer is too short for all layers");
+        return;
+    }
+
+    for layer in 0..texture.layer {
+        let offset = layout.layer_base_offset(layer).unwrap();
+        rlUpdateTextureLayer(
+            texture.id,
+            layer,
+            0,
+            0,
+            texture.width,
+            texture.height,
+            texture.format,
+            pixels.as_ptr().add(offset) as *const c_void,
+        );
+    }
+}
+
+// Update one complete base level for a selected layer.
+pub unsafe fn UpdateTextureLayer(texture: Texture2D, layer: i32, pixels: &[u8])
+{
+    if texture.id == 0 { return; }
+    let Some(layout) = texture_layout(texture.width, texture.height, texture.format, 1, texture.layer) else {
+        warn!("TEXTURE: Layer update rejected: invalid texture dimensions, format, or layer count");
+        return;
+    };
+    if layer < 0 || layer >= texture.layer {
+        warn!("TEXTURE: Layer update rejected: layer {} is outside 0..{}", layer, texture.layer);
+        return;
+    }
+    let Some(required) = layout.mip_size(0) else { return; };
+    if pixels.len() < required {
+        warn!("TEXTURE: Layer update rejected: pixel buffer is too short for the layer");
+        return;
+    }
+    rlUpdateTextureLayer(
         texture.id,
+        layer,
         0,
         0,
         texture.width,
@@ -448,18 +534,48 @@ pub unsafe fn UpdateTexture(texture: Texture2D, pixels: &[u8])
     );
 }
 
-// Update GPU texture rectangle with new data
+// Update GPU texture rectangle with new data; compatibility entry point for layer 0.
 // NOTE 1: pixels data must match texture.format
 // NOTE 2: pixels data must contain as many pixels as rec contains
 // NOTE 3: rec must fit completely within texture's width and height
 pub unsafe fn UpdateTextureRec(texture: Texture2D, rec: Rectangle, pixels: &[u8])
 {
-    rlUpdateTexture(
+    UpdateTextureRecLayer(texture, 0, rec, pixels);
+}
+
+// Update a rectangle in one explicit layer. Layer, rectangle, format support,
+// size arithmetic, and backing length are checked before any GL call.
+pub unsafe fn UpdateTextureRecLayer(texture: Texture2D, layer: i32, rec: Rectangle, pixels: &[u8])
+{
+    if texture.id == 0 { return; }
+    let Some(layout) = texture_layout(texture.width, texture.height, texture.format, 1, texture.layer) else {
+        warn!("TEXTURE: Rectangle update rejected: invalid texture dimensions, format, or layer count");
+        return;
+    };
+    if layer < 0 || layer >= texture.layer {
+        warn!("TEXTURE: Rectangle update rejected: layer {} is outside 0..{}", layer, texture.layer);
+        return;
+    }
+    let Some((x, y, width, height)) = checked_update_rectangle(rec, texture.width, texture.height) else {
+        warn!("TEXTURE: Rectangle update rejected: rectangle is outside texture bounds or not integral");
+        return;
+    };
+    let Some(required) = texture_data_size_checked(width, height, texture.format) else {
+        warn!("TEXTURE: Rectangle update rejected: unsupported format or invalid size");
+        return;
+    };
+    if pixels.len() < required {
+        warn!("TEXTURE: Rectangle update rejected: pixel buffer is too short");
+        return;
+    }
+    let _ = layout; // layout above validated the texture metadata and layer count.
+    rlUpdateTextureLayer(
         texture.id,
-        rec.x as i32,
-        rec.y as i32,
-        rec.width as i32,
-        rec.height as i32,
+        layer,
+        x,
+        y,
+        width,
+        height,
         texture.format,
         pixels.as_ptr() as *const c_void,
     );
@@ -582,13 +698,26 @@ pub unsafe fn SetTextureWrap(texture: Texture2D, wrap: i32)
     // default: break;
 }
 
+// Read back pixel data from layer 0.
 pub unsafe fn LoadImageFromTexture(texture: Texture2D) -> Image
+{
+    LoadImageFromTextureLayer(texture, 0)
+}
+
+// Read back a selected 2D-array layer as a single 2D Image.
+pub unsafe fn LoadImageFromTextureLayer(texture: Texture2D, layer: i32) -> Image
 {
     let mut image = Image::default();
 
+    if texture.id == 0 || layer < 0 || layer >= texture.layer
+    {
+        warn!("TEXTURE: [ID {}] Layer readback rejected: layer {} is outside 0..{}", texture.id, layer, texture.layer);
+        return image;
+    }
+
     if texture.format < (PIXELFORMAT_COMPRESSED_DXT1_RGB as i32)
     {
-        image.data = rlReadTexturePixels(texture.id, texture.width, texture.height, texture.format);
+        image.data = rlReadTexturePixelsLayer(texture.id, layer, texture.width, texture.height, texture.format);
 
         if !image.is_data_null()
         {
@@ -597,11 +726,11 @@ pub unsafe fn LoadImageFromTexture(texture: Texture2D) -> Image
             image.format = texture.format;
             image.mipmaps = 1;
 
-            info!("TEXTURE: [ID {}] Pixel data retrieved successfully", texture.id);
+            info!("TEXTURE: [ID {}] Layer {} pixel data retrieved successfully", texture.id, layer);
         }
         else
         {
-            warn!("TEXTURE: [ID {}] Failed to retrieve pixel data", texture.id);
+            warn!("TEXTURE: [ID {}] Failed to retrieve pixel data from layer {}", texture.id, layer);
         }
     }
     else
@@ -643,6 +772,7 @@ pub unsafe fn LoadRenderTextureEx(width: i32, height: i32, format: i32) -> Rende
         target.texture.height = height;
         target.texture.format = format;
         target.texture.mipmaps = 1;
+        target.texture.layer = 1;
 
         // Create depth renderbuffer/texture
         target.depth.id = rlLoadTextureDepth(width, height, true);
@@ -650,6 +780,7 @@ pub unsafe fn LoadRenderTextureEx(width: i32, height: i32, format: i32) -> Rende
         target.depth.height = height;
         target.depth.format = 19;       //DEPTH_COMPONENT_24BIT?
         target.depth.mipmaps = 1;
+        target.depth.layer = 1;
 
         // Attach color texture and depth renderbuffer/texture to FBO
         rlFramebufferAttach(target.id, target.texture.id, RL_ATTACHMENT_COLOR_CHANNEL0 as i32, RL_ATTACHMENT_TEXTURE2D as i32, 0);
@@ -674,7 +805,8 @@ pub fn IsTextureValid(texture: Texture2D) -> bool
        (texture.width > 0) &&       // Validate texture width
        (texture.height > 0) &&      // Validate texture height
        (texture.format > 0) &&      // Validate texture pixel format
-       (texture.mipmaps > 0)        // Validate texture mipmaps (at least 1 for basic mipmap level)
+       (texture.mipmaps > 0) &&     // Validate texture mipmaps (at least 1 for basic mipmap level)
+       (texture.layer > 0)          // Validate 2D array layer count
     {
         result = true;
     }
@@ -682,18 +814,33 @@ pub fn IsTextureValid(texture: Texture2D) -> bool
     return result;
 }
 
-// Draw a texture
+// Draw a texture (layer 0 compatibility entry point)
 pub fn DrawTexture(texture: &Texture, pos_x: i32, pos_y: i32, tint: Color) {
-    DrawTextureEx(texture, Vector2::new(pos_x as f32, pos_y as f32), 0.0, 1.0, tint);
+    DrawTextureArray(texture, 0, pos_x, pos_y, tint);
 }
 
-// Draw a texture with position defined as Vector2
+// Draw a selected 2D-array layer of a texture
+pub fn DrawTextureArray(texture: &Texture, layer: i32, pos_x: i32, pos_y: i32, tint: Color) {
+    DrawTextureArrayEx(texture, layer, Vector2::new(pos_x as f32, pos_y as f32), 0.0, 1.0, tint);
+}
+
+// Draw a texture with position defined as Vector2 (layer 0)
 pub fn DrawTextureV(texture: &Texture, pos: Vector2,  tint: Color) {
-    DrawTextureEx(texture, pos, 0.0, 1.0, tint);
+    DrawTextureArrayV(texture, 0, pos, tint);
 }
 
-// Draw a texture with rotation and scale
+// Draw a selected 2D-array layer with position defined as Vector2
+pub fn DrawTextureArrayV(texture: &Texture, layer: i32, pos: Vector2, tint: Color) {
+    DrawTextureArrayEx(texture, layer, pos, 0.0, 1.0, tint);
+}
+
+// Draw a texture with rotation and scale (layer 0)
 pub fn DrawTextureEx(texture: &Texture, position: Vector2, rotation: f32, scale: f32, tint: Color) {
+    DrawTextureArrayEx(texture, 0, position, rotation, scale, tint);
+}
+
+// Draw a selected 2D-array layer with rotation and scale
+pub fn DrawTextureArrayEx(texture: &Texture, layer: i32, position: Vector2, rotation: f32, scale: f32, tint: Color) {
     let source = Rectangle::new(0.0, 0.0, texture.width as f32, texture.height as f32);
     let dest = Rectangle::new(
         position.x,
@@ -702,17 +849,22 @@ pub fn DrawTextureEx(texture: &Texture, position: Vector2, rotation: f32, scale:
         texture.height as f32 * scale,
     );
     let origin = Vector2::new(0.0, 0.0);
-    DrawTexturePro(texture, source, dest, origin, rotation, tint);
+    DrawTextureArrayPro(texture, layer, source, dest, origin, rotation, tint);
 }
 
-// Draw a part of a texture (defined by a rectangle)
+// Draw a part of a texture (defined by a rectangle) at layer 0
 pub fn DrawTextureRec(texture: &Texture, source: Rectangle, position: Vector2, tint: Color) {
+    DrawTextureArrayRec(texture, 0, source, position, tint);
+}
+
+// Draw a part of one selected 2D-array layer (defined by a rectangle)
+pub fn DrawTextureArrayRec(texture: &Texture, layer: i32, source: Rectangle, position: Vector2, tint: Color) {
     let dest = Rectangle::new(position.x, position.y, source.width.abs(), source.height.abs());
     let origin = Vector2::new(0.0, 0.0);
-    DrawTexturePro(texture, source, dest, origin, 0.0, tint);
+    DrawTextureArrayPro(texture, layer, source, dest, origin, 0.0, tint);
 }
 
-// Draw a part of a texture (defined by a rectangle) with 'pro' parameters
+// Draw a part of a texture (defined by a rectangle) with 'pro' parameters; layer 0
 // NOTE: origin is relative to destination rectangle size
 pub fn DrawTexturePro(
     texture: &Texture,
@@ -722,10 +874,31 @@ pub fn DrawTexturePro(
     rotation: f32,
     tint: Color,
 ) {
+    DrawTextureArrayPro(texture, 0, source, dest, origin, rotation, tint);
+}
+
+// Draw a part of one selected 2D-array layer with 'pro' parameters. This is
+// the single quad-emitting implementation for all layer-aware draw variants.
+// NOTE: origin is relative to destination rectangle size
+pub fn DrawTextureArrayPro(
+    texture: &Texture,
+    layer: i32,
+    source: Rectangle,
+    dest: Rectangle,
+    origin: Vector2,
+    rotation: f32,
+    tint: Color,
+) {
+    // Reject bad layers before adding any vertices or touching batch state.
+    if layer < 0 || layer >= texture.layer {
+        warn!("TEXTURE: DrawTextureArrayPro() layer {} is outside 0..{}", layer, texture.layer);
+        return;
+    }
     if texture.id == 0 {
         return;
     }
 
+    let layer = layer as f32;
     let width = texture.width as f32;
     let height = texture.height as f32;
 
@@ -780,30 +953,34 @@ pub fn DrawTexturePro(
         rlColor4ub(tint.r, tint.g, tint.b, tint.a);
 
         // Bottom-left corner
-        rlTexCoord2f(
+        rlTexCoord3f(
             if flip_x { (src.x + src.width) / width } else { src.x / width },
             if flip_y { src.y / height } else { (src.y + src.height) / height },
+            layer,
         );
         rlVertex2f(bottom_left.x, bottom_left.y);
 
         // Bottom-right corner
-        rlTexCoord2f(
+        rlTexCoord3f(
             if flip_x { src.x / width } else { (src.x + src.width) / width },
             if flip_y { src.y / height } else { (src.y + src.height) / height },
+            layer,
         );
         rlVertex2f(bottom_right.x, bottom_right.y);
 
         // Top-right corner
-        rlTexCoord2f(
+        rlTexCoord3f(
             if flip_x { src.x / width } else { (src.x + src.width) / width },
             if flip_y { (src.y + src.height) / height } else { src.y / height },
+            layer,
         );
         rlVertex2f(top_right.x, top_right.y);
 
         // Top-left corner
-        rlTexCoord2f(
+        rlTexCoord3f(
             if flip_x { (src.x + src.width) / width } else { src.x / width },
             if flip_y { (src.y + src.height) / height } else { src.y / height },
+            layer,
         );
         rlVertex2f(top_left.x, top_left.y);
 
@@ -1012,8 +1189,9 @@ pub fn Fade(color: Color, alpha: f32) -> Color {
     result
 }
 
-pub static mut MISSING_TEXTURE: Texture = Texture { id: 0, width: 0, height: 0, mipmaps: 0, format: 0 };
-/// Creates a 2x2 magenta/black checkerboard fallback texture.
+pub static mut MISSING_TEXTURE: Texture = Texture { id: 0, width: 0, height: 0, mipmaps: 1, format: 0, layer: 1 };
+/// Creates a 32x32 magenta/black checkerboard fallback texture through the normal
+/// one-layer 2D-array texture path and records complete array metadata.
 /// 
 /// # Safety
 /// Calls unsafe OpenGL FFI functions. An active OpenGL context must be bound on the calling thread.
@@ -1021,42 +1199,70 @@ pub unsafe fn init_missing_texture() {
     let magenta: [u8; 4] = [255, 0, 255, 255];
     let black: [u8; 4]   = [0, 0, 0, 255];
 
-    // 2x2 pixel grid (RGBA):
-    // [ Magenta, Black   ]
-    // [ Black,   Magenta ]
-    let mut pixels = [0u8; 2 * 2 * 4];
-    pixels[0..4].copy_from_slice(&magenta);
-    pixels[4..8].copy_from_slice(&black);
-    pixels[8..12].copy_from_slice(&black);
-    pixels[12..16].copy_from_slice(&magenta);
+    // 32x32 fallback: a two-by-two checker of 16-pixel blocks (the original
+    // 2x2 checker scaled up so it is clearly visible when used as a fallback).
+    let mut pixels = [0u8; 32 * 32 * 4];
+    for y in 0..32usize {
+        for x in 0..32usize {
+            let color = if ((x / 16) + (y / 16)) % 2 == 0 { magenta } else { black };
+            let index = (y * 32 + x) * 4;
+            pixels[index..index + 4].copy_from_slice(&color);
+        }
+    }
 
-    let mut texture_id: gl::types::GLuint = 0;
-    gl::GenTextures(1, &mut texture_id);
-    gl::BindTexture(gl::TEXTURE_2D, texture_id);
+    let format = PixelFormat::PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 as i32;
+    let texture_id = rlLoadTexture(&pixels, 32, 32, format, 1);
+    MISSING_TEXTURE = Texture { id: texture_id, width: 32, height: 32, format, mipmaps: 1, layer: 1 };
+}
 
-    // Upload 2x2 RGBA8 pixel data to GPU
-    gl::TexImage2D(
-        gl::TEXTURE_2D,
-        0, // Base mipmap level
-        gl::RGBA8 as gl::types::GLint,
-        2, // Width
-        2, // Height
-        0, // Border (must be 0)
-        gl::RGBA,
-        gl::UNSIGNED_BYTE,
-        pixels.as_ptr() as *const std::ffi::c_void,
-    );
+#[cfg(test)]
+mod texture_array_constructor_tests {
+    use super::*;
 
-    // GL_NEAREST keeps the checkerboard grid edges crisp without blur
-    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, gl::NEAREST as i32);
-    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, gl::NEAREST as i32);
+    fn image_with_mip_bytes(width: i32, height: i32, mipmaps: i32, base_byte: u8) -> Image {
+        let layout = texture_layout(width, height, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 as i32, mipmaps, 1).unwrap();
+        let mut data = vec![0u8; layout.layer_size];
+        for mip in 0..mipmaps {
+            let offset = layout.image_mip_offset(mip).unwrap();
+            let size = layout.mip_size(mip).unwrap();
+            data[offset..offset + size].fill(base_byte + mip as u8);
+        }
+        Image { data, width, height, mipmaps, format: PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 as i32 }
+    }
 
-    // GL_REPEAT lets UVs scale and tile the pattern seamlessly
-    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, gl::REPEAT as i32);
-    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, gl::REPEAT as i32);
+    #[test]
+    fn interleaves_layer_mips_into_mip_major_array_data() {
+        let layers = [
+            image_with_mip_bytes(4, 4, 2, 10),
+            image_with_mip_bytes(4, 4, 2, 20),
+            image_with_mip_bytes(4, 4, 2, 30),
+        ];
+        let layout = texture_layout(4, 4, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 as i32, 2, 3).unwrap();
+        let interleaved = InterleaveTextureArrayData(&layers, &layout).unwrap();
+        assert_eq!(interleaved.len(), layout.total_size);
 
-    // Unbind texture
-    gl::BindTexture(gl::TEXTURE_2D, 0);
+        // Mip 0 holds all three layers (64 bytes each), then mip 1 holds all three (16 bytes each).
+        assert!(interleaved[0..64].iter().all(|&b| b == 10));
+        assert!(interleaved[64..128].iter().all(|&b| b == 20));
+        assert!(interleaved[128..192].iter().all(|&b| b == 30));
+        assert!(interleaved[192..208].iter().all(|&b| b == 11));
+        assert!(interleaved[208..224].iter().all(|&b| b == 21));
+        assert!(interleaved[224..240].iter().all(|&b| b == 31));
+    }
 
-    MISSING_TEXTURE = Texture { id: texture_id, width: 32, height: 32, format: 0, mipmaps: 1 };
+    #[test]
+    fn invalid_array_image_sets_return_an_invalid_texture_without_gl() {
+        let valid = image_with_mip_bytes(4, 4, 2, 10);
+        let mut short = valid.clone();
+        short.data.pop();
+        let mut wrong_format = valid.clone();
+        wrong_format.format = PIXELFORMAT_UNCOMPRESSED_R8G8B8 as i32;
+        let mut wrong_mips = valid.clone();
+        wrong_mips.mipmaps = 1;
+
+        assert_eq!(LoadTextureArrayFromImages(&[]).id, 0);
+        assert_eq!(LoadTextureArrayFromImages(&[valid.clone(), short]).id, 0);
+        assert_eq!(LoadTextureArrayFromImages(&[valid.clone(), wrong_format]).id, 0);
+        assert_eq!(LoadTextureArrayFromImages(&[valid.clone(), wrong_mips]).id, 0);
+    }
 }

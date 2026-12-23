@@ -499,6 +499,19 @@ pub unsafe fn InitWindow(width: i32, height: i32, title: &str)
         return;
     }
 
+    // Every 2D texture is now an array texture. In particular, a pure OpenGL ES
+    // 2.0 context must expose usable GL_NV_texture_array entry points. Stop
+    // before allocating the default array texture or compiling the default
+    // shader; roll back the window/context we just created and remain not-ready.
+    if (crate::rlgl::rlGetVersion() != crate::rlgl::rlGlVersion::RL_OPENGL_SOFTWARE) &&
+        !crate::rlgl::rlIsTextureArraySupported()
+    {
+        error!("RLGL: 2D texture arrays are required, but this context lacks a usable array backend (pure OpenGL ES 2.0 needs GL_NV_texture_array and all required entry points); window initialization aborted");
+        ClosePlatform();
+        CORE.Window.ready = false;
+        return;
+    }
+
     // Initialize render dimensions for embedded platforms
     // NOTE: On desktop platforms (GLFW, SDL, etc.), CORE.Window.render.width/height are set during window creation
     // On embedded platforms with no window manager, InitPlatform() doesn't set these values, so they should be initialized
@@ -550,7 +563,7 @@ pub unsafe fn InitWindow(width: i32, height: i32, title: &str)
     {
     // Set default texture and rectangle to be used for shapes drawing
     // NOTE: rlgl default texture is a 1x1 pixel UNCOMPRESSED_R8G8B8A8
-    let mut texture: Texture2D = Texture2D { id: rlGetTextureIdDefault(), width: 1, height: 1, mipmaps: 1, format: PixelFormat::PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 as i32 };
+    let mut texture: Texture2D = Texture2D { id: rlGetTextureIdDefault(), width: 1, height: 1, mipmaps: 1, format: PixelFormat::PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 as i32, layer: 1 };
     SetShapesTexture(texture, Rectangle { x: 0.0, y: 0.0, width: 1.0, height: 1.0 });    // WARNING: Module required: rshapes
     }
 }

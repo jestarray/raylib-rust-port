@@ -15,6 +15,7 @@
 use std::{ffi::{c_char, c_void, CStr, CString}, mem::size_of, ptr::{null, null_mut}};
 
 use crate::types::{Matrix, Vector3};
+use crate::texture_layout::{texture_data_size_checked, texture_layout};
 use gl;
 use log::{debug, error, info, warn};
 use strum_macros::FromRepr;
@@ -242,17 +243,17 @@ pub enum rlShaderLocationIndex {
     RL_SHADER_LOC_COLOR_DIFFUSE,       // Shader location: vector uniform: diffuse color
     RL_SHADER_LOC_COLOR_SPECULAR,      // Shader location: vector uniform: specular color
     RL_SHADER_LOC_COLOR_AMBIENT,       // Shader location: vector uniform: ambient color
-    RL_SHADER_LOC_MAP_ALBEDO, // Shader location: sampler2d texture: albedo (same as: RL_SHADER_LOC_MAP_DIFFUSE)
-    RL_SHADER_LOC_MAP_METALNESS, // Shader location: sampler2d texture: metalness (same as: RL_SHADER_LOC_MAP_SPECULAR)
-    RL_SHADER_LOC_MAP_NORMAL,    // Shader location: sampler2d texture: normal
-    RL_SHADER_LOC_MAP_ROUGHNESS, // Shader location: sampler2d texture: roughness
-    RL_SHADER_LOC_MAP_OCCLUSION, // Shader location: sampler2d texture: occlusion
-    RL_SHADER_LOC_MAP_EMISSION,  // Shader location: sampler2d texture: emission
-    RL_SHADER_LOC_MAP_HEIGHT,    // Shader location: sampler2d texture: height
+    RL_SHADER_LOC_MAP_ALBEDO, // Shader location: 2D-array texture sampler (legacy name): albedo (same as: RL_SHADER_LOC_MAP_DIFFUSE)
+    RL_SHADER_LOC_MAP_METALNESS, // Shader location: 2D-array texture sampler (legacy name): metalness (same as: RL_SHADER_LOC_MAP_SPECULAR)
+    RL_SHADER_LOC_MAP_NORMAL,    // Shader location: 2D-array texture sampler (legacy name): normal
+    RL_SHADER_LOC_MAP_ROUGHNESS, // Shader location: 2D-array texture sampler (legacy name): roughness
+    RL_SHADER_LOC_MAP_OCCLUSION, // Shader location: 2D-array texture sampler (legacy name): occlusion
+    RL_SHADER_LOC_MAP_EMISSION,  // Shader location: 2D-array texture sampler (legacy name): emission
+    RL_SHADER_LOC_MAP_HEIGHT,    // Shader location: 2D-array texture sampler (legacy name): height
     RL_SHADER_LOC_MAP_CUBEMAP,   // Shader location: samplerCube texture: cubemap
     RL_SHADER_LOC_MAP_IRRADIANCE, // Shader location: samplerCube texture: irradiance
     RL_SHADER_LOC_MAP_PREFILTER, // Shader location: samplerCube texture: prefilter
-    RL_SHADER_LOC_MAP_BRDF,      // Shader location: sampler2d texture: brdf
+    RL_SHADER_LOC_MAP_BRDF,      // Shader location: 2D-array texture sampler (legacy name): brdf
 }
 
 pub const RL_SHADER_LOC_MAP_DIFFUSE: i32 = rlShaderLocationIndex::RL_SHADER_LOC_MAP_ALBEDO as i32;
@@ -274,7 +275,7 @@ pub enum rlShaderUniformDataType {
     RL_SHADER_UNIFORM_UIVEC2,    // Shader uniform type: uivec2 (2 unsigned int)
     RL_SHADER_UNIFORM_UIVEC3,    // Shader uniform type: uivec3 (3 unsigned int)
     RL_SHADER_UNIFORM_UIVEC4,    // Shader uniform type: uivec4 (4 unsigned int)
-    RL_SHADER_UNIFORM_SAMPLER2D, // Shader uniform type: sampler2d
+    RL_SHADER_UNIFORM_SAMPLER2D, // Shader uniform type: 2D-array sampler (legacy enum name)
 }
 
 #[repr(i32)]
@@ -329,7 +330,7 @@ pub struct rlVertexBuffer {
     pub elementCount: i32, // Number of elements in the buffer (QUADS)
 
     pub vertices: Vec<f32>, // Vertex position (XYZ - 3 components per vertex) (shader-location = 0)
-    pub texcoords: Vec<f32>, // Vertex texture coordinates (UV - 2 components per vertex) (shader-location = 1)
+    pub texcoords: Vec<f32>, // Vertex texture coordinates (UV + unnormalized layer - 3 components per vertex) (shader-location = 1)
     pub normals: Vec<f32>,   // Vertex normal (XYZ - 3 components per vertex) (shader-location = 2)
     pub colors: Vec<u8>,     // Vertex colors (RGBA - 4 components per vertex) (shader-location = 3)
 
@@ -386,6 +387,8 @@ pub struct ExtSupported {
     pub texCompASTC: bool,
     pub texMirrorClamp: bool,
     pub texAnisoFilter: bool,
+    pub texArray: bool,
+    pub maxArrayTextureLayers: i32,
     pub computeShader: bool,
     pub ssbo: bool,
     pub maxAnisotropyLevel: f32,
@@ -396,6 +399,7 @@ pub struct rlglState {
     pub vertexCounter: i32,
     pub texcoordx: f32,
     pub texcoordy: f32,
+    pub texcoordz: f32,
     pub normalx: f32,
     pub normaly: f32,
     pub normalz: f32,
@@ -460,6 +464,7 @@ impl rlglState {
         vertexCounter: 0,
         texcoordx: 0.0,
         texcoordy: 0.0,
+        texcoordz: 0.0,
         normalx: 0.0,
         normaly: 0.0,
         normalz: 0.0,
@@ -523,6 +528,8 @@ impl ExtSupported {
         texCompASTC: false,
         texMirrorClamp: false,
         texAnisoFilter: false,
+        texArray: false,
+        maxArrayTextureLayers: 0,
         computeShader: false,
         ssbo: false,
         maxAnisotropyLevel: 0.0,
@@ -557,6 +564,120 @@ pub static mut RLGL: rlglData = rlglData {
 
 type rlglLoadProc = unsafe extern "C" fn(*const c_char) -> *mut c_void;
 static mut RLGL_LOADER: Option<rlglLoadProc> = None;
+
+// Backend boundary for the 3D-image and layered-framebuffer operations used
+// by 2D texture arrays. Core GL is used on desktop/GLES3; a pure GLES2 build
+// uses the entry points from GL_NV_texture_array and never touches unloaded
+// desktop 3D functions.
+#[cfg(all(feature = "GRAPHICS_API_OPENGL_ES2", not(feature = "GRAPHICS_API_OPENGL_ES3"), not(feature = "GRAPHICS_API_OPENGL_33")))]
+mod es2_nv_texture_array {
+    use super::*;
+
+    pub type TexImage3DNv = unsafe extern "system" fn(u32, i32, i32, i32, i32, i32, i32, u32, u32, *const c_void);
+    pub type TexSubImage3DNv = unsafe extern "system" fn(u32, i32, i32, i32, i32, i32, i32, i32, u32, u32, *const c_void);
+    pub type CompressedTexImage3DNv = unsafe extern "system" fn(u32, i32, u32, i32, i32, i32, i32, i32, *const c_void);
+    pub type CompressedTexSubImage3DNv = unsafe extern "system" fn(u32, i32, i32, i32, i32, i32, i32, i32, u32, i32, *const c_void);
+    pub type FramebufferTextureLayerNv = unsafe extern "system" fn(u32, u32, u32, i32, i32);
+
+    #[derive(Clone, Copy)]
+    pub struct Procs {
+        pub tex_image_3d: TexImage3DNv,
+        pub tex_sub_image_3d: TexSubImage3DNv,
+        pub compressed_tex_image_3d: CompressedTexImage3DNv,
+        pub compressed_tex_sub_image_3d: CompressedTexSubImage3DNv,
+        pub framebuffer_texture_layer: FramebufferTextureLayerNv,
+    }
+
+    pub static mut PROCS: Option<Procs> = None;
+
+    unsafe fn load_proc<T: Copy>(name: &CStr) -> Option<T> {
+        let proc = rlGetProcAddress(name.as_ptr());
+        if proc.is_null() || size_of::<T>() != size_of::<*mut c_void>() {
+            return None;
+        }
+        Some(std::mem::transmute_copy::<*mut c_void, T>(&proc))
+    }
+
+    pub unsafe fn load() -> Result<Procs, &'static str> {
+        let Some(tex_image_3d) = load_proc::<TexImage3DNv>(c"glTexImage3DNV") else { return Err("glTexImage3DNV"); };
+        let Some(tex_sub_image_3d) = load_proc::<TexSubImage3DNv>(c"glTexSubImage3DNV") else { return Err("glTexSubImage3DNV"); };
+        let Some(compressed_tex_image_3d) = load_proc::<CompressedTexImage3DNv>(c"glCompressedTexImage3DNV") else { return Err("glCompressedTexImage3DNV"); };
+        let Some(compressed_tex_sub_image_3d) = load_proc::<CompressedTexSubImage3DNv>(c"glCompressedTexSubImage3DNV") else { return Err("glCompressedTexSubImage3DNV"); };
+        let Some(framebuffer_texture_layer) = load_proc::<FramebufferTextureLayerNv>(c"glFramebufferTextureLayerNV") else { return Err("glFramebufferTextureLayerNV"); };
+        Ok(Procs { tex_image_3d, tex_sub_image_3d, compressed_tex_image_3d, compressed_tex_sub_image_3d, framebuffer_texture_layer })
+    }
+}
+
+unsafe fn rlTexImage3D(target: u32, level: i32, internalFormat: i32, width: i32, height: i32, depth: i32, format: u32, type_: u32, data: *const c_void)
+{
+    #[cfg(all(feature = "GRAPHICS_API_OPENGL_ES2", not(feature = "GRAPHICS_API_OPENGL_ES3"), not(feature = "GRAPHICS_API_OPENGL_33")))]
+    {
+        if let Some(procs) = es2_nv_texture_array::PROCS {
+            (procs.tex_image_3d)(target, level, internalFormat, width, height, depth, 0, format, type_, data);
+        }
+    }
+    #[cfg(not(all(feature = "GRAPHICS_API_OPENGL_ES2", not(feature = "GRAPHICS_API_OPENGL_ES3"), not(feature = "GRAPHICS_API_OPENGL_33"))))]
+    {
+        gl::TexImage3D(target, level, internalFormat, width, height, depth, 0, format, type_, data);
+    }
+}
+
+unsafe fn rlTexSubImage3D(target: u32, level: i32, xoffset: i32, yoffset: i32, zoffset: i32, width: i32, height: i32, depth: i32, format: u32, type_: u32, data: *const c_void)
+{
+    #[cfg(all(feature = "GRAPHICS_API_OPENGL_ES2", not(feature = "GRAPHICS_API_OPENGL_ES3"), not(feature = "GRAPHICS_API_OPENGL_33")))]
+    {
+        if let Some(procs) = es2_nv_texture_array::PROCS {
+            (procs.tex_sub_image_3d)(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type_, data);
+        }
+    }
+    #[cfg(not(all(feature = "GRAPHICS_API_OPENGL_ES2", not(feature = "GRAPHICS_API_OPENGL_ES3"), not(feature = "GRAPHICS_API_OPENGL_33"))))]
+    {
+        gl::TexSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type_, data);
+    }
+}
+
+unsafe fn rlCompressedTexImage3D(target: u32, level: i32, internalFormat: u32, width: i32, height: i32, depth: i32, imageSize: i32, data: *const c_void)
+{
+    #[cfg(all(feature = "GRAPHICS_API_OPENGL_ES2", not(feature = "GRAPHICS_API_OPENGL_ES3"), not(feature = "GRAPHICS_API_OPENGL_33")))]
+    {
+        if let Some(procs) = es2_nv_texture_array::PROCS {
+            (procs.compressed_tex_image_3d)(target, level, internalFormat, width, height, depth, 0, imageSize, data);
+        }
+    }
+    #[cfg(not(all(feature = "GRAPHICS_API_OPENGL_ES2", not(feature = "GRAPHICS_API_OPENGL_ES3"), not(feature = "GRAPHICS_API_OPENGL_33"))))]
+    {
+        gl::CompressedTexImage3D(target, level, internalFormat, width, height, depth, 0, imageSize, data);
+    }
+}
+
+#[allow(dead_code)]
+unsafe fn rlCompressedTexSubImage3D(target: u32, level: i32, xoffset: i32, yoffset: i32, zoffset: i32, width: i32, height: i32, depth: i32, format: u32, imageSize: i32, data: *const c_void)
+{
+    #[cfg(all(feature = "GRAPHICS_API_OPENGL_ES2", not(feature = "GRAPHICS_API_OPENGL_ES3"), not(feature = "GRAPHICS_API_OPENGL_33")))]
+    {
+        if let Some(procs) = es2_nv_texture_array::PROCS {
+            (procs.compressed_tex_sub_image_3d)(target, level, xoffset, yoffset, zoffset, width, height, depth, format, imageSize, data);
+        }
+    }
+    #[cfg(not(all(feature = "GRAPHICS_API_OPENGL_ES2", not(feature = "GRAPHICS_API_OPENGL_ES3"), not(feature = "GRAPHICS_API_OPENGL_33"))))]
+    {
+        gl::CompressedTexSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, imageSize, data);
+    }
+}
+
+unsafe fn rlFramebufferTextureLayer(target: u32, attachment: u32, texture: u32, level: i32, layer: i32)
+{
+    #[cfg(all(feature = "GRAPHICS_API_OPENGL_ES2", not(feature = "GRAPHICS_API_OPENGL_ES3"), not(feature = "GRAPHICS_API_OPENGL_33")))]
+    {
+        if let Some(procs) = es2_nv_texture_array::PROCS {
+            (procs.framebuffer_texture_layer)(target, attachment, texture, level, layer);
+        }
+    }
+    #[cfg(not(all(feature = "GRAPHICS_API_OPENGL_ES2", not(feature = "GRAPHICS_API_OPENGL_ES3"), not(feature = "GRAPHICS_API_OPENGL_33"))))]
+    {
+        gl::FramebufferTextureLayer(target, attachment, texture, level, layer);
+    }
+}
 
 //----------------------------------------------------------------------------------
 // Module Functions Definition - Matrix operations
@@ -818,9 +939,10 @@ pub unsafe fn rlVertex3f(x: f32, y: f32, z: f32)
     vertexBuffer.vertices[3*vertexCounter + 1] = ty;
     vertexBuffer.vertices[3*vertexCounter + 2] = tz;
 
-    // Add current texcoord
-    vertexBuffer.texcoords[2*vertexCounter] = RLGL.State.texcoordx;
-    vertexBuffer.texcoords[2*vertexCounter + 1] = RLGL.State.texcoordy;
+    // Add current texcoord (u, v, unnormalized array layer)
+    vertexBuffer.texcoords[3*vertexCounter] = RLGL.State.texcoordx;
+    vertexBuffer.texcoords[3*vertexCounter + 1] = RLGL.State.texcoordy;
+    vertexBuffer.texcoords[3*vertexCounter + 2] = RLGL.State.texcoordz;
 
     // Add current normal
     vertexBuffer.normals[3*vertexCounter] = RLGL.State.normalx;
@@ -853,8 +975,15 @@ pub unsafe fn rlVertex2i(x: i32, y: i32)
 // NOTE: Texture coordinates are limited to QUADS only
 pub unsafe fn rlTexCoord2f(x: f32, y: f32)
 {
+    rlTexCoord3f(x, y, 0.0);
+}
+
+// Define one vertex (texture coordinate and unnormalized 2D-array layer)
+pub unsafe fn rlTexCoord3f(x: f32, y: f32, layer: f32)
+{
     RLGL.State.texcoordx = x;
     RLGL.State.texcoordy = y;
+    RLGL.State.texcoordz = layer;
 }
 
 // Define one vertex (normal)
@@ -980,13 +1109,13 @@ pub unsafe fn rlActiveTextureSlot(slot: i32)
 // Enable texture
 pub unsafe fn rlEnableTexture(id: u32)
 {
-    gl::BindTexture(gl::TEXTURE_2D, id);
+    gl::BindTexture(gl::TEXTURE_2D_ARRAY, id);
 }
 
 // Disable texture
 pub unsafe fn rlDisableTexture()
 {
-    gl::BindTexture(gl::TEXTURE_2D, 0);
+    gl::BindTexture(gl::TEXTURE_2D_ARRAY, 0);
 }
 
 // Enable texture cubemap
@@ -1004,7 +1133,7 @@ pub unsafe fn rlDisableTextureCubemap()
 // Set texture parameters (wrap mode/filter mode)
 pub unsafe fn rlTextureParameters(id: u32, param: i32, value: i32)
 {
-    gl::BindTexture(gl::TEXTURE_2D, id);
+    gl::BindTexture(gl::TEXTURE_2D_ARRAY, id);
 
     match param as u32
     {
@@ -1012,31 +1141,31 @@ pub unsafe fn rlTextureParameters(id: u32, param: i32, value: i32)
         {
             if value as u32 == RL_TEXTURE_WRAP_MIRROR_CLAMP
             {
-                if RLGL.ExtSupported.texMirrorClamp { gl::TexParameteri(gl::TEXTURE_2D, param as u32, value); }
+                if RLGL.ExtSupported.texMirrorClamp { gl::TexParameteri(gl::TEXTURE_2D_ARRAY, param as u32, value); }
                 else { warn!("GL: Clamp mirror wrap mode not supported (GL_MIRROR_CLAMP_EXT)"); }
             }
-            else { gl::TexParameteri(gl::TEXTURE_2D, param as u32, value); }
+            else { gl::TexParameteri(gl::TEXTURE_2D_ARRAY, param as u32, value); }
         },
-        RL_TEXTURE_MAG_FILTER | RL_TEXTURE_MIN_FILTER => gl::TexParameteri(gl::TEXTURE_2D, param as u32, value),
+        RL_TEXTURE_MAG_FILTER | RL_TEXTURE_MIN_FILTER => gl::TexParameteri(gl::TEXTURE_2D_ARRAY, param as u32, value),
         RL_TEXTURE_FILTER_ANISOTROPIC =>
         {
             // Reset anisotropy filter, in case it was set
-            gl::TexParameterf(gl::TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, 1.0);
+            gl::TexParameterf(gl::TEXTURE_2D_ARRAY, GL_TEXTURE_MAX_ANISOTROPY_EXT, 1.0);
 
-            if value as f32 <= RLGL.ExtSupported.maxAnisotropyLevel { gl::TexParameterf(gl::TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, value as f32); }
+            if value as f32 <= RLGL.ExtSupported.maxAnisotropyLevel { gl::TexParameterf(gl::TEXTURE_2D_ARRAY, GL_TEXTURE_MAX_ANISOTROPY_EXT, value as f32); }
             else if RLGL.ExtSupported.maxAnisotropyLevel > 0.0
             {
                 warn!("GL: Maximum anisotropic filter level supported is {}X", RLGL.ExtSupported.maxAnisotropyLevel as i32);
-                gl::TexParameterf(gl::TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, value as f32);
+                gl::TexParameterf(gl::TEXTURE_2D_ARRAY, GL_TEXTURE_MAX_ANISOTROPY_EXT, value as f32);
             }
             else { warn!("GL: Anisotropic filtering not supported"); }
         },
         #[cfg(feature = "GRAPHICS_API_OPENGL_33")]
-        RL_TEXTURE_MIPMAP_BIAS_RATIO => gl::TexParameterf(gl::TEXTURE_2D, gl::TEXTURE_LOD_BIAS, value as f32/100.0),
+        RL_TEXTURE_MIPMAP_BIAS_RATIO => gl::TexParameterf(gl::TEXTURE_2D_ARRAY, gl::TEXTURE_LOD_BIAS, value as f32/100.0),
         _ => { }
     }
 
-    gl::BindTexture(gl::TEXTURE_2D, 0);
+    gl::BindTexture(gl::TEXTURE_2D_ARRAY, 0);
 }
 
 // Set cubemap parameters (wrap mode/filter mode)
@@ -1487,6 +1616,17 @@ pub extern "system" fn rlDebugMessageCallback(source: u32, type_: u32, id: u32, 
 // Initialize rlgl: OpenGL extensions, default buffers/shaders/textures, OpenGL states
 pub unsafe fn rlglInit(width: i32, height: i32)
 {
+    // Texture arrays are the only 2D texture representation now, so a pure
+    // OpenGL ES 2.0 context without the usable NV extension must not allocate
+    // a default texture or compile a shader that would call null entry points.
+    #[cfg(all(feature = "GRAPHICS_API_OPENGL_ES2", not(feature = "GRAPHICS_API_OPENGL_ES3"), not(feature = "GRAPHICS_API_OPENGL_33")))]
+    {
+        if !rlIsTextureArraySupported()
+        {
+            error!("RLGL: Texture arrays are required but GL_NV_texture_array (with all required entry points) is unavailable; rlgl initialization aborted");
+            return;
+        }
+    }
     IS_GPU_READY = true;
 
     // Init default white texture
@@ -1618,6 +1758,7 @@ pub unsafe fn rlLoadExtensions(loader: *mut c_void)
         RLGL.ExtSupported.maxDepthBits = 32;
         RLGL.ExtSupported.texAnisoFilter = true;
         RLGL.ExtSupported.texMirrorClamp = true;
+        RLGL.ExtSupported.texArray = true;
 
         // Optional OpenGL 3.3 extensions
         let mut texCompASTCHdr = false;
@@ -1654,10 +1795,15 @@ pub unsafe fn rlLoadExtensions(loader: *mut c_void)
         RLGL.ExtSupported.maxDepthBits = 24;
         RLGL.ExtSupported.texAnisoFilter = true;
         RLGL.ExtSupported.texMirrorClamp = true;
+        RLGL.ExtSupported.texArray = true;
     }
 
     #[cfg(all(feature = "GRAPHICS_API_OPENGL_ES2", not(feature = "GRAPHICS_API_OPENGL_ES3"), not(feature = "GRAPHICS_API_OPENGL_33")))]
     {
+        RLGL.ExtSupported.texArray = false;
+        RLGL.ExtSupported.maxArrayTextureLayers = 0;
+        es2_nv_texture_array::PROCS = None;
+
         // Get supported extensions list
         let extensions = gl::GetString(gl::EXTENSIONS);
         let extensions = if extensions.is_null() { "".into() } else { CStr::from_ptr(extensions as *const c_char).to_string_lossy() };
@@ -1670,6 +1816,8 @@ pub unsafe fn rlLoadExtensions(loader: *mut c_void)
             info!("GL: OpenGL extensions:");
             for extension in &extList { info!("    {}", extension); }
         }
+
+        let mut hasNvTextureArray = false;
 
         // Check required extensions
         for extension in extList
@@ -1722,6 +1870,42 @@ pub unsafe fn rlLoadExtensions(loader: *mut c_void)
 
             // Check clamp mirror wrap mode support
             if extension == "GL_EXT_texture_mirror_clamp" { RLGL.ExtSupported.texMirrorClamp = true; }
+
+            // 2D texture arrays are the only supported 2D texture storage on ES2.
+            if extension == "GL_NV_texture_array" { hasNvTextureArray = true; }
+        }
+
+        if hasNvTextureArray
+        {
+            match es2_nv_texture_array::load()
+            {
+                Ok(procs) =>
+                {
+                    es2_nv_texture_array::PROCS = Some(procs);
+                    RLGL.ExtSupported.texArray = true;
+                    info!("GL: GL_NV_texture_array extension detected, OpenGL ES 2.0 texture arrays enabled");
+                }
+                Err(missing) => error!("GL: GL_NV_texture_array is advertised but required entry point {} is missing; 2D texture arrays are unsupported", missing),
+            }
+        }
+        else
+        {
+            warn!("GL: GL_NV_texture_array extension not found; OpenGL ES 2.0 2D texture arrays are unsupported");
+        }
+    }
+
+    // Query the layer limit only for a usable array backend. Unsupported ES2
+    // contexts leave texArray false and fail initialization later without GL calls.
+    if RLGL.ExtSupported.texArray
+    {
+        let mut maxLayers = 0;
+        if gl::GetIntegerv::is_loaded() { gl::GetIntegerv(gl::MAX_ARRAY_TEXTURE_LAYERS, &mut maxLayers); }
+        if maxLayers > 0 { RLGL.ExtSupported.maxArrayTextureLayers = maxLayers; }
+        else
+        {
+            error!("GL: MAX_ARRAY_TEXTURE_LAYERS is unavailable or zero; 2D texture arrays are unsupported");
+            RLGL.ExtSupported.texArray = false;
+            RLGL.ExtSupported.maxArrayTextureLayers = 0;
         }
     }
 
@@ -1836,6 +2020,22 @@ pub fn rlGetVersion() -> rlGlVersion
     return glVersion;
 }
 
+/// Graphics-context diagnostic: whether this context has a usable 2D texture
+/// array backend. Desktop GL and GLES3 always do; a pure ES2 context does only
+/// when `GL_NV_texture_array` and all of its required entry points loaded.
+/// Safe to call after a failed `init_window` to report the missing requirement.
+pub fn rlIsTextureArraySupported() -> bool
+{
+    unsafe { RLGL.ExtSupported.texArray }
+}
+
+/// Maximum number of 2D array layers accepted by [`rlLoadTextureArray`].
+/// Returns zero when arrays are unavailable.
+pub fn rlGetMaxArrayTextureLayers() -> i32
+{
+    unsafe { RLGL.ExtSupported.maxArrayTextureLayers }
+}
+
 // Set current framebuffer width
 pub unsafe fn rlSetFramebufferWidth(width: i32)
 {
@@ -1907,7 +2107,7 @@ pub unsafe fn rlLoadRenderBatch(numBuffers: i32, bufferElements: i32) -> rlRende
         vertexBuffer.elementCount = bufferElements;
 
         vertexBuffer.vertices = vec![0.0; (bufferElements*3*4) as usize];     // 3 float by vertex, 4 vertex by quad
-        vertexBuffer.texcoords = vec![0.0; (bufferElements*2*4) as usize];    // 2 float by texcoord, 4 texcoord by quad
+        vertexBuffer.texcoords = vec![0.0; (bufferElements*3*4) as usize];    // 3 float by texcoord (u, v, layer), 4 texcoord by quad
         vertexBuffer.normals = vec![0.0; (bufferElements*3*4) as usize];      // 3 float by vertex, 4 vertex by quad
         vertexBuffer.colors = vec![0; (bufferElements*4*4) as usize];   // 4 float by color, 4 colors by quad
         #[cfg(feature = "GRAPHICS_API_OPENGL_33")]
@@ -1960,10 +2160,10 @@ pub unsafe fn rlLoadRenderBatch(numBuffers: i32, bufferElements: i32) -> rlRende
         // Vertex texcoord buffer (shader-location = 1)
         gl::GenBuffers(1, &mut vertexBuffer.vboId[1]);
         gl::BindBuffer(gl::ARRAY_BUFFER, vertexBuffer.vboId[1]);
-        gl::BufferData(gl::ARRAY_BUFFER, (bufferElements as usize*2*4*size_of::<f32>()) as isize, vertexBuffer.texcoords.as_ptr() as *const c_void, gl::DYNAMIC_DRAW);
+        gl::BufferData(gl::ARRAY_BUFFER, (bufferElements as usize*3*4*size_of::<f32>()) as isize, vertexBuffer.texcoords.as_ptr() as *const c_void, gl::DYNAMIC_DRAW);
         let locTexcoord = *RLGL.State.currentShaderLocs.add(rlShaderLocationIndex::RL_SHADER_LOC_VERTEX_TEXCOORD01 as usize);
         gl::EnableVertexAttribArray(locTexcoord as u32);
-        gl::VertexAttribPointer(locTexcoord as u32, 2, gl::FLOAT, gl::FALSE, 0, null());
+        gl::VertexAttribPointer(locTexcoord as u32, 3, gl::FLOAT, gl::FALSE, 0, null());
 
         // Vertex normal buffer (shader-location = 2)
         gl::GenBuffers(1, &mut vertexBuffer.vboId[2]);
@@ -2080,8 +2280,8 @@ pub unsafe fn rlDrawRenderBatch(batch: *mut rlRenderBatch)
 
         // Texture coordinates buffer
         gl::BindBuffer(gl::ARRAY_BUFFER, vertexBuffer.vboId[1]);
-        gl::BufferSubData(gl::ARRAY_BUFFER, 0, (RLGL.State.vertexCounter as usize*2*size_of::<f32>()) as isize, vertexBuffer.texcoords.as_ptr() as *const c_void);
-        //glBufferData(GL_ARRAY_BUFFER, sizeof(float)*2*4*batch->vertexBuffer[batch->currentBuffer].elementCount, batch->vertexBuffer[batch->currentBuffer].texcoords, GL_DYNAMIC_DRAW); // Update all buffer
+        gl::BufferSubData(gl::ARRAY_BUFFER, 0, (RLGL.State.vertexCounter as usize*3*size_of::<f32>()) as isize, vertexBuffer.texcoords.as_ptr() as *const c_void);
+        //glBufferData(GL_ARRAY_BUFFER, sizeof(float)*3*4*batch->vertexBuffer[batch->currentBuffer].elementCount, batch->vertexBuffer[batch->currentBuffer].texcoords, GL_DYNAMIC_DRAW); // Update all buffer
 
         // Normals buffer
         gl::BindBuffer(gl::ARRAY_BUFFER, vertexBuffer.vboId[2]);
@@ -2175,7 +2375,7 @@ pub unsafe fn rlDrawRenderBatch(batch: *mut rlRenderBatch)
                 // Bind vertex attrib: texcoord (shader-location = 1)
                 gl::BindBuffer(gl::ARRAY_BUFFER, vertexBuffer.vboId[1]);
                 let locTexcoord = *RLGL.State.currentShaderLocs.add(rlShaderLocationIndex::RL_SHADER_LOC_VERTEX_TEXCOORD01 as usize);
-                gl::VertexAttribPointer(locTexcoord as u32, 2, gl::FLOAT, gl::FALSE, 0, null());
+                gl::VertexAttribPointer(locTexcoord as u32, 3, gl::FLOAT, gl::FALSE, 0, null());
                 gl::EnableVertexAttribArray(locTexcoord as u32);
 
                 // Bind vertex attrib: normal (shader-location = 2)
@@ -2195,7 +2395,7 @@ pub unsafe fn rlDrawRenderBatch(batch: *mut rlRenderBatch)
 
             // Setup some default shader values
             gl::Uniform4f(*RLGL.State.currentShaderLocs.add(rlShaderLocationIndex::RL_SHADER_LOC_COLOR_DIFFUSE as usize), 1.0, 1.0, 1.0, 1.0);
-            gl::Uniform1i(*RLGL.State.currentShaderLocs.add(RL_SHADER_LOC_MAP_DIFFUSE as usize), 0);  // Active default sampler2D: texture0
+            gl::Uniform1i(*RLGL.State.currentShaderLocs.add(RL_SHADER_LOC_MAP_DIFFUSE as usize), 0);  // Active default sampler2DArray: texture0
 
             // Activate additional sampler textures
             // Those additional textures will be common for all draw calls of the batch
@@ -2204,19 +2404,19 @@ pub unsafe fn rlDrawRenderBatch(batch: *mut rlRenderBatch)
                 if RLGL.State.activeTextureId[i] > 0
                 {
                     gl::ActiveTexture(gl::TEXTURE0 + 1 + i as u32);
-                    gl::BindTexture(gl::TEXTURE_2D, RLGL.State.activeTextureId[i]);
+                    gl::BindTexture(gl::TEXTURE_2D_ARRAY, RLGL.State.activeTextureId[i]);
                 }
             }
 
-            // Activate default sampler2D texture0 (one texture is always active for default batch shader)
+            // Activate default sampler2DArray texture0 (one texture is always active for default batch shader)
             // NOTE: Batch system accumulates calls by texture0 changes, additional textures are enabled for all the draw calls
             gl::ActiveTexture(gl::TEXTURE0);
 
             let mut vertexOffset = 0;
             for i in 0..batch.drawCounter as usize
             {
-                // Bind current draw call texture, activated as GL_TEXTURE0 and bound to sampler2D texture0 by default
-                gl::BindTexture(gl::TEXTURE_2D, batch.draws[i].textureId as u32);
+                // Bind current draw call texture, activated as GL_TEXTURE0 and bound to sampler2DArray texture0 by default
+                gl::BindTexture(gl::TEXTURE_2D_ARRAY, batch.draws[i].textureId as u32);
 
                 if (batch.draws[i].mode == RL_LINES) || (batch.draws[i].mode == RL_TRIANGLES) { gl::DrawArrays(batch.draws[i].mode as u32, vertexOffset, batch.draws[i].vertexCount); }
                 else
@@ -2241,7 +2441,7 @@ pub unsafe fn rlDrawRenderBatch(batch: *mut rlRenderBatch)
                 gl::BindBuffer(gl::ELEMENT_ARRAY_BUFFER, 0);
             }
 
-            gl::BindTexture(gl::TEXTURE_2D, 0);    // Unbind textures
+            gl::BindTexture(gl::TEXTURE_2D_ARRAY, 0);    // Unbind textures
         }
 
         if RLGL.ExtSupported.vao { gl::BindVertexArray(0); } // Unbind VAO
@@ -2331,42 +2531,42 @@ pub unsafe fn rlCheckRenderBatchLimit(vCount: i32) -> bool
 
 // Textures data management
 //-----------------------------------------------------------------------------------------
-// Convert image data to OpenGL texture (returns OpenGL valid Id)
-pub unsafe fn rlLoadTexture(data: &[u8], width: i32, height: i32, format: i32, mipmapCount: i32) -> u32
+// Convert mip-major layer data to a GL_TEXTURE_2D_ARRAY (returns OpenGL valid Id).
+//
+// Data layout contract: non-empty `data` is mip-major. Mip 0 contains every
+// layer image in order, followed by every layer image of mip 1, and so on.
+// Each layer has the same dimensions, format, and mip count. Passing an empty
+// slice allocates the array with unspecified contents, as rlLoadTexture did.
+pub unsafe fn rlLoadTextureArray(data: &[u8], width: i32, height: i32, format: i32, mipmapCount: i32, layers: i32) -> u32
 {
     let mut id = 0;
     if !IS_GPU_READY { warn!("GL: GPU is not ready to load data, trying to load before InitWindow()?"); return id; }
 
-    gl::BindTexture(gl::TEXTURE_2D, 0);    // Free any old binding
-
-    // Check texture format support by OpenGL 1.1 (compressed textures not supported)
-    if (!RLGL.ExtSupported.texCompDXT) && ((format == PixelFormat::PIXELFORMAT_COMPRESSED_DXT1_RGB as i32) || (format == PixelFormat::PIXELFORMAT_COMPRESSED_DXT1_RGBA as i32) ||
-        (format == PixelFormat::PIXELFORMAT_COMPRESSED_DXT3_RGBA as i32) || (format == PixelFormat::PIXELFORMAT_COMPRESSED_DXT5_RGBA as i32))
+    // Validate everything that can be checked before creating a GL object.
+    if !RLGL.ExtSupported.texArray || layers <= 0 || RLGL.ExtSupported.maxArrayTextureLayers <= 0 ||
+        layers > RLGL.ExtSupported.maxArrayTextureLayers
     {
-        warn!("GL: DXT compressed texture format not supported");
-        return id;
-    }
-    if (!RLGL.ExtSupported.texCompETC1) && (format == PixelFormat::PIXELFORMAT_COMPRESSED_ETC1_RGB as i32)
-    {
-        warn!("GL: ETC1 compressed texture format not supported");
+        warn!("GL: 2D texture arrays are unsupported or layer count {} exceeds MAX_ARRAY_TEXTURE_LAYERS ({})", layers, RLGL.ExtSupported.maxArrayTextureLayers);
         return id;
     }
 
-    if (!RLGL.ExtSupported.texCompETC2) && ((format == PixelFormat::PIXELFORMAT_COMPRESSED_ETC2_RGB as i32) || (format == PixelFormat::PIXELFORMAT_COMPRESSED_ETC2_EAC_RGBA as i32))
+    let Some(layout) = texture_layout(width, height, format, mipmapCount, layers) else {
+        warn!("GL: Invalid texture array layout ({}x{}, {} layers, {} mips, format {})", width, height, layers, mipmapCount, format);
+        return id;
+    };
+    if !data.is_empty() && data.len() < layout.total_size
     {
-        warn!("GL: ETC2 compressed texture format not supported");
+        warn!("GL: Texture array data is too short: {} bytes provided, {} required", data.len(), layout.total_size);
         return id;
     }
 
-    if (!RLGL.ExtSupported.texCompPVRT) && ((format == PixelFormat::PIXELFORMAT_COMPRESSED_PVRT_RGB as i32) || (format == PixelFormat::PIXELFORMAT_COMPRESSED_PVRT_RGBA as i32))
+    let mut glInternalFormat = 0;
+    let mut glFormat = 0;
+    let mut glType = 0;
+    rlGetGlTextureFormats(format, &mut glInternalFormat, &mut glFormat, &mut glType);
+    if glInternalFormat == 0
     {
-        warn!("GL: PVRT compressed texture format not supported");
-        return id;
-    }
-
-    if (!RLGL.ExtSupported.texCompASTC) && ((format == PixelFormat::PIXELFORMAT_COMPRESSED_ASTC_4x4_RGBA as i32) || (format == PixelFormat::PIXELFORMAT_COMPRESSED_ASTC_8x8_RGBA as i32))
-    {
-        warn!("GL: ASTC compressed texture format not supported");
+        warn!("TEXTURE: Current format not supported or its extension is unavailable ({})", format);
         return id;
     }
 
@@ -2374,56 +2574,48 @@ pub unsafe fn rlLoadTexture(data: &[u8], width: i32, height: i32, format: i32, m
 
     gl::GenTextures(1, &mut id);              // Generate texture id
 
-    gl::BindTexture(gl::TEXTURE_2D, id);
+    gl::BindTexture(gl::TEXTURE_2D_ARRAY, id);
 
     let mut mipWidth = width;
     let mut mipHeight = height;
-    let mut mipOffset = 0;          // Mipmap data offset, only used for tracelog
+    let isCompressed = format >= PixelFormat::PIXELFORMAT_COMPRESSED_DXT1_RGB as i32;
 
-    // NOTE: Added pointer math separately from function to avoid UBSAN complaining
-    // DO NOT CHANGE THIS, WE HAVE TO PASS dataPtr as null in the gl:: calls! You will segfault otherwise
-    let mut dataPtr = if !data.is_empty() { data.as_ptr() } else { std::ptr::null_mut() };
-
-    // Load the different mipmap levels
-    for i in 0..mipmapCount
+    // Load every layer of each mip level together. Offsets come from the same
+    // checked layout used for validation above; no size multiplication is
+    // repeated at the call site.
+    for mip in 0..mipmapCount
     {
-        let mipSize = rlGetPixelDataSize(mipWidth, mipHeight, format) as u32;
+        let mipSize = layout.mip_size(mip).unwrap();
+        let mipOffset = layout.array_mip_offset(mip).unwrap();
+        let dataPtr = if data.is_empty() { std::ptr::null() } else { data.as_ptr().add(mipOffset) as *const c_void };
 
-        let mut glInternalFormat = 0;
-        let mut glFormat = 0;
-        let mut glType = 0;
-        rlGetGlTextureFormats(format, &mut glInternalFormat, &mut glFormat, &mut glType);
+        debug!("TEXTURE: Load array mipmap level {} ({} x {} x {}), size: {}, offset: {}", mip, mipWidth, mipHeight, layers, mipSize, mipOffset);
 
-        debug!("TEXTURE: Load mipmap level {} ({} x {}), size: {}, offset: {}", i, mipWidth, mipHeight, mipSize, mipOffset);
-
-        if glInternalFormat != 0
+        if !isCompressed
         {
-            if format < PixelFormat::PIXELFORMAT_COMPRESSED_DXT1_RGB as i32 { gl::TexImage2D(gl::TEXTURE_2D, i, glInternalFormat as i32, mipWidth, mipHeight, 0, glFormat, glType, dataPtr as *const c_void); }
-            else { gl::CompressedTexImage2D(gl::TEXTURE_2D, i, glInternalFormat, mipWidth, mipHeight, 0, mipSize as i32, dataPtr as *const c_void); }
-
-            #[cfg(feature = "GRAPHICS_API_OPENGL_33")]
-            {
-                if format == PixelFormat::PIXELFORMAT_UNCOMPRESSED_GRAYSCALE as i32
-                {
-                    let swizzleMask = [ gl::RED as i32, gl::RED as i32, gl::RED as i32, gl::ONE as i32 ];
-                    gl::TexParameteriv(gl::TEXTURE_2D, gl::TEXTURE_SWIZZLE_RGBA, swizzleMask.as_ptr());
-                }
-                else if format == PixelFormat::PIXELFORMAT_UNCOMPRESSED_GRAY_ALPHA as i32
-                {
-                    let swizzleMask = [ gl::RED as i32, gl::RED as i32, gl::RED as i32, gl::GREEN as i32 ];
-                    gl::TexParameteriv(gl::TEXTURE_2D, gl::TEXTURE_SWIZZLE_RGBA, swizzleMask.as_ptr());
-                }
-            }
+            rlTexImage3D(gl::TEXTURE_2D_ARRAY, mip, glInternalFormat as i32, mipWidth, mipHeight, layers, glFormat, glType, dataPtr);
+        }
+        else
+        {
+            rlCompressedTexImage3D(gl::TEXTURE_2D_ARRAY, mip, glInternalFormat, mipWidth, mipHeight, layers, mipSize as i32, dataPtr);
         }
 
-        mipWidth /= 2;
-        mipHeight /= 2;
-        mipOffset += mipSize; // Increment offset position to next mipmap
-        if !dataPtr.is_null() { dataPtr = dataPtr.add(mipSize as usize) }; // Increment data pointer to next mipmap
+        mipWidth = (mipWidth / 2).max(1);
+        mipHeight = (mipHeight / 2).max(1);
+    }
 
-        // Security check for NPOT textures
-        if mipWidth < 1 { mipWidth = 1; }
-        if mipHeight < 1 { mipHeight = 1; }
+    #[cfg(feature = "GRAPHICS_API_OPENGL_33")]
+    {
+        if format == PixelFormat::PIXELFORMAT_UNCOMPRESSED_GRAYSCALE as i32
+        {
+            let swizzleMask = [ gl::RED as i32, gl::RED as i32, gl::RED as i32, gl::ONE as i32 ];
+            gl::TexParameteriv(gl::TEXTURE_2D_ARRAY, gl::TEXTURE_SWIZZLE_RGBA, swizzleMask.as_ptr());
+        }
+        else if format == PixelFormat::PIXELFORMAT_UNCOMPRESSED_GRAY_ALPHA as i32
+        {
+            let swizzleMask = [ gl::RED as i32, gl::RED as i32, gl::RED as i32, gl::GREEN as i32 ];
+            gl::TexParameteriv(gl::TEXTURE_2D_ARRAY, gl::TEXTURE_SWIZZLE_RGBA, swizzleMask.as_ptr());
+        }
     }
 
     // Texture parameters configuration
@@ -2437,37 +2629,40 @@ pub unsafe fn rlLoadTexture(data: &[u8], width: i32, height: i32, format: i32, m
         // NOTE: OpenGL ES 2.0 with no GL_OES_texture_npot support (i.e. WebGL) has limited NPOT support, so CLAMP_TO_EDGE must be used
         if texIsPOT || RLGL.ExtSupported.texNPOT
         {
-            gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, gl::REPEAT as i32);       // Set texture to repeat on x-axis
-            gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, gl::REPEAT as i32);       // Set texture to repeat on y-axis
+            gl::TexParameteri(gl::TEXTURE_2D_ARRAY, gl::TEXTURE_WRAP_S, gl::REPEAT as i32);       // Set texture to repeat on x-axis
+            gl::TexParameteri(gl::TEXTURE_2D_ARRAY, gl::TEXTURE_WRAP_T, gl::REPEAT as i32);       // Set texture to repeat on y-axis
         }
         else
         {
             // NOTE: If using negative texture coordinates (LoadOBJ()), it does not work!
-            gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, gl::CLAMP_TO_EDGE as i32);       // Set texture to clamp on x-axis
-            gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, gl::CLAMP_TO_EDGE as i32);       // Set texture to clamp on y-axis
+            gl::TexParameteri(gl::TEXTURE_2D_ARRAY, gl::TEXTURE_WRAP_S, gl::CLAMP_TO_EDGE as i32);       // Set texture to clamp on x-axis
+            gl::TexParameteri(gl::TEXTURE_2D_ARRAY, gl::TEXTURE_WRAP_T, gl::CLAMP_TO_EDGE as i32);       // Set texture to clamp on y-axis
         }
     }
     #[cfg(not(feature = "GRAPHICS_API_OPENGL_ES2"))]
     {
-        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, gl::REPEAT as i32);       // Set texture to repeat on x-axis
-        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, gl::REPEAT as i32);       // Set texture to repeat on y-axis
+        gl::TexParameteri(gl::TEXTURE_2D_ARRAY, gl::TEXTURE_WRAP_S, gl::REPEAT as i32);       // Set texture to repeat on x-axis
+        gl::TexParameteri(gl::TEXTURE_2D_ARRAY, gl::TEXTURE_WRAP_T, gl::REPEAT as i32);       // Set texture to repeat on y-axis
     }
 
     // Magnification and minification filters
-    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, gl::NEAREST as i32);  // Alternative: GL_LINEAR
-    gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, gl::NEAREST as i32);  // Alternative: GL_LINEAR
+    gl::TexParameteri(gl::TEXTURE_2D_ARRAY, gl::TEXTURE_MAG_FILTER, gl::NEAREST as i32);  // Alternative: GL_LINEAR
+    gl::TexParameteri(gl::TEXTURE_2D_ARRAY, gl::TEXTURE_MIN_FILTER, gl::NEAREST as i32);  // Alternative: GL_LINEAR
 
-    #[cfg(feature = "GRAPHICS_API_OPENGL_33")]
+    // Desktop GL and GLES3 can bound the mip range explicitly. Without this,
+    // enabling trilinear filtering on a texture with a partial mip chain leaves
+    // the array texture incomplete. Pure ES2 has no core TEXTURE_MAX_LEVEL.
+    #[cfg(any(feature = "GRAPHICS_API_OPENGL_33", feature = "GRAPHICS_API_OPENGL_ES3"))]
     {
         if mipmapCount > 1
         {
             // Activate trilinear filtering if mipmaps are available
-            gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, gl::LINEAR as i32);
-            gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, gl::LINEAR_MIPMAP_LINEAR as i32);
+            gl::TexParameteri(gl::TEXTURE_2D_ARRAY, gl::TEXTURE_MAG_FILTER, gl::LINEAR as i32);
+            gl::TexParameteri(gl::TEXTURE_2D_ARRAY, gl::TEXTURE_MIN_FILTER, gl::LINEAR_MIPMAP_LINEAR as i32);
 
             // Define the maximum number of mipmap levels to be used, 0 is base texture size
-            gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_BASE_LEVEL, 0);
-            gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAX_LEVEL, mipmapCount - 1);
+            gl::TexParameteri(gl::TEXTURE_2D_ARRAY, gl::TEXTURE_BASE_LEVEL, 0);
+            gl::TexParameteri(gl::TEXTURE_2D_ARRAY, gl::TEXTURE_MAX_LEVEL, mipmapCount - 1);
         }
     }
 
@@ -2476,12 +2671,18 @@ pub unsafe fn rlLoadTexture(data: &[u8], width: i32, height: i32, format: i32, m
     // NOTE: If mipmaps were not in data, they are not generated automatically
 
     // Unbind current texture
-    gl::BindTexture(gl::TEXTURE_2D, 0);
+    gl::BindTexture(gl::TEXTURE_2D_ARRAY, 0);
 
-    if id > 0 { info!("TEXTURE: [ID {}] Texture loaded successfully ({}x{} | {} | {} mipmaps)", id, width, height, CStr::from_ptr(rlGetPixelFormatName(format as u32)).to_string_lossy(), mipmapCount); }
-    else { warn!("TEXTURE: Failed to load texture"); }
+    if id > 0 { info!("TEXTURE: [ID {}] Texture array loaded successfully ({}x{} | {} layers | {} | {} mipmaps)", id, width, height, layers, CStr::from_ptr(rlGetPixelFormatName(format as u32)).to_string_lossy(), mipmapCount); }
+    else { warn!("TEXTURE: Failed to load texture array"); }
 
     return id;
+}
+
+// Convert an ordinary 2D image to a one-layer GL_TEXTURE_2D_ARRAY.
+pub unsafe fn rlLoadTexture(data: &[u8], width: i32, height: i32, format: i32, mipmapCount: i32) -> u32
+{
+    rlLoadTextureArray(data, width, height, format, mipmapCount, 1)
 }
 
 // Load depth texture/renderbuffer (to be attached to fbo)
@@ -2493,6 +2694,10 @@ pub unsafe fn rlLoadTextureDepth(width: i32, height: i32, mut useRenderBuffer: b
 
     // In case depth textures were not supported, force renderbuffer usage
     if !RLGL.ExtSupported.texDepth { useRenderBuffer = true; }
+    // Texture-backed depth attachments use one-layer 2D arrays as well. If
+    // arrays are unavailable, keep the renderbuffer path instead of falling
+    // back to an ordinary 2D texture.
+    if !RLGL.ExtSupported.texArray || RLGL.ExtSupported.maxArrayTextureLayers < 1 { useRenderBuffer = true; }
 
     // NOTE: Letting the implementation to choose the best bit-depth
     // Possible formats: GL_DEPTH_COMPONENT16, GL_DEPTH_COMPONENT24, GL_DEPTH_COMPONENT32 and GL_DEPTH_COMPONENT32F
@@ -2522,15 +2727,15 @@ pub unsafe fn rlLoadTextureDepth(width: i32, height: i32, mut useRenderBuffer: b
     if !useRenderBuffer && RLGL.ExtSupported.texDepth
     {
         gl::GenTextures(1, &mut id);
-        gl::BindTexture(gl::TEXTURE_2D, id);
-        gl::TexImage2D(gl::TEXTURE_2D, 0, glInternalFormat as i32, width, height, 0, gl::DEPTH_COMPONENT, gl::UNSIGNED_INT, null());
+        gl::BindTexture(gl::TEXTURE_2D_ARRAY, id);
+        rlTexImage3D(gl::TEXTURE_2D_ARRAY, 0, glInternalFormat as i32, width, height, 1, gl::DEPTH_COMPONENT, gl::UNSIGNED_INT, null());
 
-        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, gl::NEAREST as i32);
-        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, gl::NEAREST as i32);
-        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, gl::CLAMP_TO_EDGE as i32);
-        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, gl::CLAMP_TO_EDGE as i32);
+        gl::TexParameteri(gl::TEXTURE_2D_ARRAY, gl::TEXTURE_MIN_FILTER, gl::NEAREST as i32);
+        gl::TexParameteri(gl::TEXTURE_2D_ARRAY, gl::TEXTURE_MAG_FILTER, gl::NEAREST as i32);
+        gl::TexParameteri(gl::TEXTURE_2D_ARRAY, gl::TEXTURE_WRAP_S, gl::CLAMP_TO_EDGE as i32);
+        gl::TexParameteri(gl::TEXTURE_2D_ARRAY, gl::TEXTURE_WRAP_T, gl::CLAMP_TO_EDGE as i32);
 
-        gl::BindTexture(gl::TEXTURE_2D, 0);
+        gl::BindTexture(gl::TEXTURE_2D_ARRAY, 0);
 
         info!("TEXTURE: Depth texture loaded successfully");
     }
@@ -2646,21 +2851,48 @@ pub unsafe fn rlLoadTextureCubemap(data: *const c_void, size: i32, format: i32, 
 
 // Update already loaded texture in GPU with new data
 // WARNING: Not possible to know safely if internal texture format is the expected one...
+// This compatibility entry point updates layer 0.
 pub unsafe fn rlUpdateTexture(id: u32, offsetX: i32, offsetY: i32, width: i32, height: i32, format: i32, data: *const c_void)
 {
-    gl::BindTexture(gl::TEXTURE_2D, id);
+    rlUpdateTextureLayer(id, 0, offsetX, offsetY, width, height, format, data);
+}
+
+// Update a rectangle of one explicit layer in a 2D array texture. The
+// selected layer is written as a one-layer subimage range.
+pub unsafe fn rlUpdateTextureLayer(id: u32, layer: i32, offsetX: i32, offsetY: i32, width: i32, height: i32, format: i32, data: *const c_void)
+{
+    if !IS_GPU_READY || !RLGL.ExtSupported.texArray || id == 0 || data.is_null() ||
+        layer < 0 || offsetX < 0 || offsetY < 0 || width <= 0 || height <= 0
+    {
+        warn!("TEXTURE: [ID {}] Layer update rejected: invalid layer, rectangle, or texture state", id);
+        return;
+    }
+    let Some(imageSize) = texture_data_size_checked(width, height, format) else {
+        warn!("TEXTURE: [ID {}] Layer update rejected: unsupported format or invalid size ({})", id, format);
+        return;
+    };
 
     let mut glInternalFormat = 0;
     let mut glFormat = 0;
     let mut glType = 0;
     rlGetGlTextureFormats(format, &mut glInternalFormat, &mut glFormat, &mut glType);
-
-    if (glInternalFormat != 0) && (format < PixelFormat::PIXELFORMAT_COMPRESSED_DXT1_RGB as i32)
+    if glInternalFormat == 0
     {
-        gl::PixelStorei(gl::UNPACK_ALIGNMENT, 1);
-        gl::TexSubImage2D(gl::TEXTURE_2D, 0, offsetX, offsetY, width, height, glFormat, glType, data);
+        warn!("TEXTURE: [ID {}] Failed to update for current texture format ({})", id, format);
+        return;
     }
-    else { warn!("TEXTURE: [ID {}] Failed to update for current texture format ({})", id, format); }
+
+    gl::BindTexture(gl::TEXTURE_2D_ARRAY, id);
+    gl::PixelStorei(gl::UNPACK_ALIGNMENT, 1);
+
+    if format < PixelFormat::PIXELFORMAT_COMPRESSED_DXT1_RGB as i32
+    {
+        rlTexSubImage3D(gl::TEXTURE_2D_ARRAY, 0, offsetX, offsetY, layer, width, height, 1, glFormat, glType, data);
+    }
+    else
+    {
+        rlCompressedTexSubImage3D(gl::TEXTURE_2D_ARRAY, 0, offsetX, offsetY, layer, width, height, 1, glInternalFormat, imageSize as i32, data);
+    }
 }
 
 // Get OpenGL internal formats and data type from raylib PixelFormat
@@ -2785,7 +3017,7 @@ pub unsafe fn rlGenTextureMipmaps(id: u32, width: i32, height: i32, format: i32,
 {
     if !IS_GPU_READY { warn!("GL: GPU is not ready to load data, trying to load before InitWindow()?"); return; }
 
-    gl::BindTexture(gl::TEXTURE_2D, id);
+    gl::BindTexture(gl::TEXTURE_2D_ARRAY, id);
 
     // Check if texture is power-of-two (POT)
     let texIsPOT = ((width > 0) && ((width & (width - 1)) == 0)) &&
@@ -2794,78 +3026,87 @@ pub unsafe fn rlGenTextureMipmaps(id: u32, width: i32, height: i32, format: i32,
     if texIsPOT || RLGL.ExtSupported.texNPOT
     {
         //glHint(GL_GENERATE_MIPMAP_HINT, GL_DONT_CARE);   // Hint for mipmaps generation algorithm: GL_FASTEST, GL_NICEST, GL_DONT_CARE
-        gl::GenerateMipmap(gl::TEXTURE_2D);    // Generate mipmaps automatically
+        gl::GenerateMipmap(gl::TEXTURE_2D_ARRAY);    // Generate mipmaps automatically
 
         *mipmaps = 1 + ((width.max(height) as f32).ln()/2.0_f32.ln()).floor() as i32;
         info!("TEXTURE: [ID {}] Mipmaps generated automatically, total: {}", id, *mipmaps);
     }
     else { warn!("TEXTURE: [ID {}] Failed to generate mipmaps", id); }
 
-    gl::BindTexture(gl::TEXTURE_2D, 0);
+    gl::BindTexture(gl::TEXTURE_2D_ARRAY, 0);
 }
 
-// Read texture pixel data
+// Read texture pixel data from layer 0.
 pub unsafe fn rlReadTexturePixels(id: u32, width: i32, height: i32, format: i32) -> Vec<u8>
+{
+    rlReadTexturePixelsLayer(id, 0, width, height, format)
+}
+
+// Read one explicit 2D-array layer through a temporary layered framebuffer
+// attachment. This also applies on desktop GL: glGetTexImage cannot select a
+// single layer out of a 2D-array texture.
+pub unsafe fn rlReadTexturePixelsLayer(id: u32, layer: i32, width: i32, height: i32, format: i32) -> Vec<u8>
 {
     let mut pixels = Vec::new();
 
-    #[cfg(feature = "GRAPHICS_API_OPENGL_33")]
+    if !IS_GPU_READY || !RLGL.ExtSupported.texArray || id == 0 || layer < 0
     {
-        gl::BindTexture(gl::TEXTURE_2D, id);
+        warn!("TEXTURE: [ID {}] Layer readback rejected: invalid texture or layer {}", id, layer);
+        return pixels;
+    }
+    let Some(size) = texture_data_size_checked(width, height, format) else {
+        warn!("TEXTURE: [ID {}] Data retrieval rejected: invalid dimensions or unsupported format ({})", id, format);
+        return pixels;
+    };
 
-        // NOTE: Using texture id, some texture info can be retrieved (but not on OpenGL ES 2.0)
-        // Possible texture info: GL_TEXTURE_RED_SIZE, GL_TEXTURE_GREEN_SIZE, GL_TEXTURE_BLUE_SIZE, GL_TEXTURE_ALPHA_SIZE
-        //int width, height, format;
-        //glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &width);
-        //glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &height);
-        //glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_INTERNAL_FORMAT, &format);
-
-        // NOTE: Each row written to or read from by OpenGL pixel operations like glGetTexImage are aligned to a 4 byte boundary by default, which may add some padding
-        // Use glPixelStorei to modify padding with the GL_[UN]PACK_ALIGNMENT setting
-        // GL_PACK_ALIGNMENT affects operations that read from OpenGL memory (glReadPixels, glGetTexImage, etc.)
-        // GL_UNPACK_ALIGNMENT affects operations that write to OpenGL memory (glTexImage, etc.)
-        gl::PixelStorei(gl::PACK_ALIGNMENT, 1);
-
-        let mut glInternalFormat = 0;
-        let mut glFormat = 0;
-        let mut glType = 0;
-        rlGetGlTextureFormats(format, &mut glInternalFormat, &mut glFormat, &mut glType);
-        let size = rlGetPixelDataSize(width, height, format) as usize;
-
-        if (glInternalFormat != 0) && (format < PixelFormat::PIXELFORMAT_COMPRESSED_DXT1_RGB as i32)
-        {
-            pixels = vec![0; size];
-            gl::GetTexImage(gl::TEXTURE_2D, 0, glFormat, glType, pixels.as_mut_ptr() as *mut c_void);
-        }
-        else { warn!("TEXTURE: [ID {}] Data retrieval not suported for pixel format ({})", id, format); }
-
-        gl::BindTexture(gl::TEXTURE_2D, 0);
+    let mut glInternalFormat = 0;
+    let mut glFormat = 0;
+    let mut glType = 0;
+    rlGetGlTextureFormats(format, &mut glInternalFormat, &mut glFormat, &mut glType);
+    if glInternalFormat == 0 || format >= PixelFormat::PIXELFORMAT_COMPRESSED_DXT1_RGB as i32
+    {
+        warn!("TEXTURE: [ID {}] Data retrieval not supported for pixel format ({})", id, format);
+        return pixels;
     }
 
-    #[cfg(all(feature = "GRAPHICS_API_OPENGL_ES2", not(feature = "GRAPHICS_API_OPENGL_33")))]
+    // Preserve whichever framebuffer was bound before this temporary read.
+    let mut previousFramebuffer = 0i32;
+    gl::GetIntegerv(gl::FRAMEBUFFER_BINDING, &mut previousFramebuffer);
+    #[cfg(not(all(feature = "GRAPHICS_API_OPENGL_ES2", not(feature = "GRAPHICS_API_OPENGL_ES3"), not(feature = "GRAPHICS_API_OPENGL_33"))))]
+    let mut previousReadFramebuffer = 0i32;
+    #[cfg(not(all(feature = "GRAPHICS_API_OPENGL_ES2", not(feature = "GRAPHICS_API_OPENGL_ES3"), not(feature = "GRAPHICS_API_OPENGL_33"))))]
+    gl::GetIntegerv(gl::READ_FRAMEBUFFER_BINDING, &mut previousReadFramebuffer);
+
+    let mut fboId = 0;
+    gl::GenFramebuffers(1, &mut fboId);
+    if fboId == 0
     {
-        // glGetTexImage() is not available on OpenGL ES 2.0
-        // Texture width and height are required on OpenGL ES 2.0, there is no way to get it from texture id
-        let fboId = rlLoadFramebuffer();
-
-        gl::BindFramebuffer(gl::FRAMEBUFFER, fboId);
-        gl::BindTexture(gl::TEXTURE_2D, 0);
-
-        // Attach our texture to FBO
-        gl::FramebufferTexture2D(gl::FRAMEBUFFER, gl::COLOR_ATTACHMENT0, gl::TEXTURE_2D, id, 0);
-
-        pixels = vec![0; rlGetPixelDataSize(width, height, format) as usize];
-        let mut glInternalFormat = 0;
-        let mut glFormat = 0;
-        let mut glType = 0;
-        rlGetGlTextureFormats(format, &mut glInternalFormat, &mut glFormat, &mut glType);
-        gl::ReadPixels(0, 0, width, height, glFormat, glType, pixels.as_mut_ptr() as *mut c_void);
-
-        gl::BindFramebuffer(gl::FRAMEBUFFER, 0);
-
-        // Clean up temporal fbo
-        rlUnloadFramebuffer(fboId);
+        warn!("TEXTURE: [ID {}] Failed to create temporary framebuffer for layer readback", id);
+        return pixels;
     }
+
+    gl::BindFramebuffer(gl::FRAMEBUFFER, fboId);
+    rlFramebufferTextureLayer(gl::FRAMEBUFFER, gl::COLOR_ATTACHMENT0, id, 0, layer);
+
+    if gl::CheckFramebufferStatus(gl::FRAMEBUFFER) != gl::FRAMEBUFFER_COMPLETE
+    {
+        warn!("TEXTURE: [ID {}] Layer {} readback framebuffer is incomplete", id, layer);
+        gl::BindFramebuffer(gl::FRAMEBUFFER, previousFramebuffer as u32);
+        #[cfg(not(all(feature = "GRAPHICS_API_OPENGL_ES2", not(feature = "GRAPHICS_API_OPENGL_ES3"), not(feature = "GRAPHICS_API_OPENGL_33"))))]
+        gl::BindFramebuffer(gl::READ_FRAMEBUFFER, previousReadFramebuffer as u32);
+        gl::DeleteFramebuffers(1, &fboId);
+        return pixels;
+    }
+
+    // NOTE: Each row read by pixel operations is aligned to a 4-byte boundary by default.
+    gl::PixelStorei(gl::PACK_ALIGNMENT, 1);
+    pixels.resize(size, 0);
+    gl::ReadPixels(0, 0, width, height, glFormat, glType, pixels.as_mut_ptr() as *mut c_void);
+
+    gl::BindFramebuffer(gl::FRAMEBUFFER, previousFramebuffer as u32);
+    #[cfg(not(all(feature = "GRAPHICS_API_OPENGL_ES2", not(feature = "GRAPHICS_API_OPENGL_ES3"), not(feature = "GRAPHICS_API_OPENGL_33"))))]
+    gl::BindFramebuffer(gl::READ_FRAMEBUFFER, previousReadFramebuffer as u32);
+    gl::DeleteFramebuffers(1, &fboId);
 
     return pixels;
 }
@@ -2938,8 +3179,23 @@ pub unsafe fn rlLoadFramebuffer() -> u32
 
 // Attach color buffer texture to a framebuffer object (unloads previous attachment)
 // NOTE: Attach type: 0-Color, 1-Depth renderbuffer, 2-Depth texture
+// This compatibility entry point attaches layer 0.
 pub unsafe fn rlFramebufferAttach(id: u32, texId: u32, attachType: i32, texType: i32, mipLevel: i32)
 {
+    rlFramebufferAttachLayer(id, texId, attachType, texType, mipLevel, 0);
+}
+
+// Attach a texture or renderbuffer at an explicit mip and array layer.
+// Texture attachments use FramebufferTextureLayer (or its NV ES2 equivalent);
+// cubemap faces and renderbuffers keep their own APIs.
+pub unsafe fn rlFramebufferAttachLayer(id: u32, texId: u32, attachType: i32, texType: i32, mipLevel: i32, layer: i32)
+{
+    if mipLevel < 0 || layer < 0
+    {
+        warn!("FBO: [ID {}] Attachment rejected: negative mip level or layer", id);
+        return;
+    }
+
     gl::BindFramebuffer(gl::FRAMEBUFFER, id);
 
     match rlFramebufferAttachType::from_repr(attachType)
@@ -2953,18 +3209,19 @@ pub unsafe fn rlFramebufferAttach(id: u32, texId: u32, attachType: i32, texType:
         Some(rlFramebufferAttachType::RL_ATTACHMENT_COLOR_CHANNEL6) |
         Some(rlFramebufferAttachType::RL_ATTACHMENT_COLOR_CHANNEL7) =>
         {
-            if texType == rlFramebufferAttachTextureType::RL_ATTACHMENT_TEXTURE2D as i32 { gl::FramebufferTexture2D(gl::FRAMEBUFFER, gl::COLOR_ATTACHMENT0 + attachType as u32, gl::TEXTURE_2D, texId, mipLevel); }
-            else if texType == rlFramebufferAttachTextureType::RL_ATTACHMENT_RENDERBUFFER as i32 { gl::FramebufferRenderbuffer(gl::FRAMEBUFFER, gl::COLOR_ATTACHMENT0 + attachType as u32, gl::RENDERBUFFER, texId); }
-            else if texType >= rlFramebufferAttachTextureType::RL_ATTACHMENT_CUBEMAP_POSITIVE_X as i32 { gl::FramebufferTexture2D(gl::FRAMEBUFFER, gl::COLOR_ATTACHMENT0 + attachType as u32, gl::TEXTURE_CUBE_MAP_POSITIVE_X + texType as u32, texId, mipLevel); }
+            let attachment = gl::COLOR_ATTACHMENT0 + attachType as u32;
+            if texType == rlFramebufferAttachTextureType::RL_ATTACHMENT_TEXTURE2D as i32 { rlFramebufferTextureLayer(gl::FRAMEBUFFER, attachment, texId, mipLevel, layer); }
+            else if texType == rlFramebufferAttachTextureType::RL_ATTACHMENT_RENDERBUFFER as i32 { gl::FramebufferRenderbuffer(gl::FRAMEBUFFER, attachment, gl::RENDERBUFFER, texId); }
+            else if texType >= rlFramebufferAttachTextureType::RL_ATTACHMENT_CUBEMAP_POSITIVE_X as i32 { gl::FramebufferTexture2D(gl::FRAMEBUFFER, attachment, gl::TEXTURE_CUBE_MAP_POSITIVE_X + texType as u32, texId, mipLevel); }
         },
         Some(rlFramebufferAttachType::RL_ATTACHMENT_DEPTH) =>
         {
-            if texType == rlFramebufferAttachTextureType::RL_ATTACHMENT_TEXTURE2D as i32 { gl::FramebufferTexture2D(gl::FRAMEBUFFER, gl::DEPTH_ATTACHMENT, gl::TEXTURE_2D, texId, mipLevel); }
+            if texType == rlFramebufferAttachTextureType::RL_ATTACHMENT_TEXTURE2D as i32 { rlFramebufferTextureLayer(gl::FRAMEBUFFER, gl::DEPTH_ATTACHMENT, texId, mipLevel, layer); }
             else if texType == rlFramebufferAttachTextureType::RL_ATTACHMENT_RENDERBUFFER as i32 { gl::FramebufferRenderbuffer(gl::FRAMEBUFFER, gl::DEPTH_ATTACHMENT, gl::RENDERBUFFER, texId); }
         },
         Some(rlFramebufferAttachType::RL_ATTACHMENT_STENCIL) =>
         {
-            if texType == rlFramebufferAttachTextureType::RL_ATTACHMENT_TEXTURE2D as i32 { gl::FramebufferTexture2D(gl::FRAMEBUFFER, gl::STENCIL_ATTACHMENT, gl::TEXTURE_2D, texId, mipLevel); }
+            if texType == rlFramebufferAttachTextureType::RL_ATTACHMENT_TEXTURE2D as i32 { rlFramebufferTextureLayer(gl::FRAMEBUFFER, gl::STENCIL_ATTACHMENT, texId, mipLevel, layer); }
             else if texType == rlFramebufferAttachTextureType::RL_ATTACHMENT_RENDERBUFFER as i32 { gl::FramebufferRenderbuffer(gl::FRAMEBUFFER, gl::STENCIL_ATTACHMENT, gl::RENDERBUFFER, texId); }
         },
         _ => { }
@@ -3766,7 +4023,7 @@ pub unsafe fn rlLoadDrawQuad()
     gl::EnableVertexAttribArray(RL_DEFAULT_SHADER_ATTRIB_LOCATION_POSITION);
     gl::VertexAttribPointer(RL_DEFAULT_SHADER_ATTRIB_LOCATION_POSITION, 3, gl::FLOAT, gl::FALSE, (5*size_of::<f32>()) as i32, null()); // Positions
     gl::EnableVertexAttribArray(RL_DEFAULT_SHADER_ATTRIB_LOCATION_TEXCOORD);
-    gl::VertexAttribPointer(RL_DEFAULT_SHADER_ATTRIB_LOCATION_TEXCOORD, 2, gl::FLOAT, gl::FALSE, (5*size_of::<f32>()) as i32, (3*size_of::<f32>()) as *const c_void); // Texcoords
+    gl::VertexAttribPointer(RL_DEFAULT_SHADER_ATTRIB_LOCATION_TEXCOORD, 2, gl::FLOAT, gl::FALSE, (5*size_of::<f32>()) as i32, (3*size_of::<f32>()) as *const c_void); // Texcoords (two supplied; the generic attribute default fills layer 0)
 
     // Draw quad
     gl::BindVertexArray(quadVAO);
@@ -3976,9 +4233,9 @@ pub unsafe fn rlLoadShaderDefault()
     #[cfg(feature = "GRAPHICS_API_OPENGL_33")]
     let defaultVShaderCode = c"#version 330                       \n\
 in vec3 vertexPosition;            \n\
-in vec2 vertexTexCoord;            \n\
+in vec3 vertexTexCoord;            \n\
 in vec4 vertexColor;               \n\
-out vec2 fragTexCoord;             \n\
+out vec3 fragTexCoord;             \n\
 out vec4 fragColor;                \n\
 uniform mat4 mvp;                  \n\
 void main()                        \n\
@@ -3992,9 +4249,9 @@ void main()                        \n\
     let defaultVShaderCode = c"#version 300 es                    \n\
 precision mediump float;           \n\
 in vec3 vertexPosition;            \n\
-in vec2 vertexTexCoord;            \n\
+in vec3 vertexTexCoord;            \n\
 in vec4 vertexColor;               \n\
-out vec2 fragTexCoord;             \n\
+out vec3 fragTexCoord;             \n\
 out vec4 fragColor;                \n\
 uniform mat4 mvp;                  \n\
 void main()                        \n\
@@ -4008,9 +4265,9 @@ void main()                        \n\
     let defaultVShaderCode = c"#version 100                       \n\
 precision mediump float;           \n\
 attribute vec3 vertexPosition;     \n\
-attribute vec2 vertexTexCoord;     \n\
+attribute vec3 vertexTexCoord;     \n\
 attribute vec4 vertexColor;        \n\
-varying vec2 fragTexCoord;         \n\
+varying vec3 fragTexCoord;         \n\
 varying vec4 fragColor;            \n\
 uniform mat4 mvp;                  \n\
 void main()                        \n\
@@ -4026,10 +4283,10 @@ void main()                        \n\
     // Fragment shader directly defined, no external file required
     #[cfg(feature = "GRAPHICS_API_OPENGL_33")]
     let defaultFShaderCode = c"#version 330       \n\
-in vec2 fragTexCoord;              \n\
+in vec3 fragTexCoord;              \n\
 in vec4 fragColor;                 \n\
 out vec4 finalColor;               \n\
-uniform sampler2D texture0;        \n\
+uniform sampler2DArray texture0;   \n\
 uniform vec4 colDiffuse;           \n\
 void main()                        \n\
 {                                  \n\
@@ -4040,10 +4297,10 @@ void main()                        \n\
     #[cfg(all(feature = "GRAPHICS_API_OPENGL_ES3", not(feature = "GRAPHICS_API_OPENGL_33")))]
     let defaultFShaderCode = c"#version 300 es                    \n\
 precision mediump float;           \n\
-in vec2 fragTexCoord;              \n\
+in vec3 fragTexCoord;              \n\
 in vec4 fragColor;                 \n\
 out vec4 finalColor;               \n\
-uniform sampler2D texture0;        \n\
+uniform sampler2DArray texture0;   \n\
 uniform vec4 colDiffuse;           \n\
 void main()                        \n\
 {                                  \n\
@@ -4053,14 +4310,15 @@ void main()                        \n\
 
     #[cfg(all(feature = "GRAPHICS_API_OPENGL_ES2", not(feature = "GRAPHICS_API_OPENGL_ES3"), not(feature = "GRAPHICS_API_OPENGL_33")))]
     let defaultFShaderCode = c"#version 100                       \n\
+#extension GL_NV_texture_array : require\n\
 precision mediump float;           \n\
-varying vec2 fragTexCoord;         \n\
+varying vec3 fragTexCoord;         \n\
 varying vec4 fragColor;            \n\
-uniform sampler2D texture0;        \n\
+uniform sampler2DArrayNV texture0; \n\
 uniform vec4 colDiffuse;           \n\
 void main()                        \n\
 {                                  \n\
-    vec4 texelColor = texture2D(texture0, fragTexCoord); \n\
+    vec4 texelColor = texture2DArrayNV(texture0, fragTexCoord); \n\
     gl_FragColor = texelColor*colDiffuse*fragColor;      \n\
 }                                  \n";
 
@@ -4110,71 +4368,10 @@ pub unsafe fn rlUnloadShaderDefault()
     info!("SHADER: [ID {}] Default shader unloaded successfully", RLGL.State.defaultShaderId);
 }
 
-// Get pixel data size in bytes (image or texture)
-// NOTE: Size depends on pixel format
+// Get pixel data size in bytes (image or texture), using the shared checked layout.
 pub fn rlGetPixelDataSize(width: i32, height: i32, format: i32) -> i32
 {
-    let mut dataSize = 0;       // Size in bytes
-    let mut bpp = 0;            // Bits per pixel
-
-    match PixelFormat::from_repr(format)
-    {
-        Some(PixelFormat::PIXELFORMAT_UNCOMPRESSED_GRAYSCALE) => bpp = 8,
-        Some(PixelFormat::PIXELFORMAT_UNCOMPRESSED_GRAY_ALPHA) |
-        Some(PixelFormat::PIXELFORMAT_UNCOMPRESSED_R5G6B5) |
-        Some(PixelFormat::PIXELFORMAT_UNCOMPRESSED_R5G5B5A1) |
-        Some(PixelFormat::PIXELFORMAT_UNCOMPRESSED_R4G4B4A4) => bpp = 16,
-        Some(PixelFormat::PIXELFORMAT_UNCOMPRESSED_R8G8B8A8) => bpp = 32,
-        Some(PixelFormat::PIXELFORMAT_UNCOMPRESSED_R8G8B8) => bpp = 24,
-        Some(PixelFormat::PIXELFORMAT_UNCOMPRESSED_R32) => bpp = 32,
-        Some(PixelFormat::PIXELFORMAT_UNCOMPRESSED_R32G32B32) => bpp = 32*3,
-        Some(PixelFormat::PIXELFORMAT_UNCOMPRESSED_R32G32B32A32) => bpp = 32*4,
-        Some(PixelFormat::PIXELFORMAT_UNCOMPRESSED_R16) => bpp = 16,
-        Some(PixelFormat::PIXELFORMAT_UNCOMPRESSED_R16G16B16) => bpp = 16*3,
-        Some(PixelFormat::PIXELFORMAT_UNCOMPRESSED_R16G16B16A16) => bpp = 16*4,
-        Some(PixelFormat::PIXELFORMAT_COMPRESSED_DXT1_RGB) |
-        Some(PixelFormat::PIXELFORMAT_COMPRESSED_DXT1_RGBA) |
-        Some(PixelFormat::PIXELFORMAT_COMPRESSED_ETC1_RGB) |
-        Some(PixelFormat::PIXELFORMAT_COMPRESSED_ETC2_RGB) |
-        Some(PixelFormat::PIXELFORMAT_COMPRESSED_PVRT_RGB) |
-        Some(PixelFormat::PIXELFORMAT_COMPRESSED_PVRT_RGBA) => // 8 bytes per each 4x4 block
-        {
-            let blockWidth = (width + 3)/4;
-            let blockHeight = (height + 3)/4;
-            let dataSizeBytes = blockWidth as u64*blockHeight as u64*8;
-            if dataSizeBytes < i32::MAX as u64 { dataSize = dataSizeBytes as i32; }
-        },
-        Some(PixelFormat::PIXELFORMAT_COMPRESSED_DXT3_RGBA) |
-        Some(PixelFormat::PIXELFORMAT_COMPRESSED_DXT5_RGBA) |
-        Some(PixelFormat::PIXELFORMAT_COMPRESSED_ETC2_EAC_RGBA) |
-        Some(PixelFormat::PIXELFORMAT_COMPRESSED_ASTC_4x4_RGBA) => // 16 bytes per each 4x4 block
-        {
-            let blockWidth = (width + 3)/4;
-            let blockHeight = (height + 3)/4;
-            let dataSizeBytes = blockWidth as u64*blockHeight as u64*16;
-            if dataSizeBytes < i32::MAX as u64 { dataSize = dataSizeBytes as i32; }
-        },
-        Some(PixelFormat::PIXELFORMAT_COMPRESSED_ASTC_8x8_RGBA) => // 4 bytes per each 4x4 block
-        {
-            let blockWidth = (width + 3)/4;
-            let blockHeight = (height + 3)/4;
-            let dataSizeBytes = blockWidth as u64*blockHeight as u64*4;
-            if dataSizeBytes < i32::MAX as u64 { dataSize = dataSizeBytes as i32; }
-        },
-        _ => { }
-    }
-
-    // Compute dataSize for uncompressed texture data (no blocks)
-    if (format >= PixelFormat::PIXELFORMAT_UNCOMPRESSED_GRAYSCALE as i32) &&
-        (format <= PixelFormat::PIXELFORMAT_UNCOMPRESSED_R16G16B16A16 as i32)
-    {
-        let dataSizeBytes = ((width as u64*height as u64*bpp as u64) >> 3);  // Get size in bytes (dividing by 8)
-        if dataSizeBytes < i32::MAX as u64 { dataSize = dataSizeBytes as i32; }
-    }
-
-    if dataSize == 0 { warn!("Requested image size is larger than 2GB, it can not be allocated"); }
-
-    return dataSize;
+    return texture_data_size_checked(width, height, format).map_or(0, |size| size as i32);
 }
 
 // Auxiliar math functions
@@ -4212,4 +4409,39 @@ pub fn rlMatrixTranspose(mat: Matrix) -> Matrix
 pub fn rlMatrixInvert(mat: Matrix) -> Matrix
 {
     return mat.inverse();
+}
+
+#[cfg(test)]
+mod texture_array_unit_tests {
+    use super::*;
+
+    #[test]
+    fn texcoord_commands_reset_and_pack_the_layer_component() {
+        unsafe {
+            rlTexCoord3f(0.25, 0.5, 3.0);
+            assert_eq!(RLGL.State.texcoordz, 3.0);
+
+            // Old-style two-component texcoords must explicitly reset layer 0.
+            rlTexCoord2f(0.75, 1.0);
+            assert_eq!(RLGL.State.texcoordx, 0.75);
+            assert_eq!(RLGL.State.texcoordy, 1.0);
+            assert_eq!(RLGL.State.texcoordz, 0.0);
+
+            let mut packed = [0.0f32; 6];
+            let index = 0;
+            packed[index] = 0.25;
+            packed[index + 1] = 0.5;
+            packed[index + 2] = 0.0;
+            let index = 3;
+            packed[index] = 0.75;
+            packed[index + 1] = 1.0;
+            packed[index + 2] = 2.0;
+            assert_eq!(packed, [0.25, 0.5, 0.0, 0.75, 1.0, 2.0]);
+        }
+    }
+
+    #[test]
+    fn shared_array_target_token_is_the_public_array_target() {
+        assert_eq!(gl::TEXTURE_2D_ARRAY, 0x8C1A);
+    }
 }

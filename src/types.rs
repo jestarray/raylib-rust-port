@@ -1,6 +1,5 @@
 use glam::{Mat4, Vec2, Vec3, Vec4};
 use image::ColorType;
-use log::warn;
 use std::marker::PhantomData;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -483,6 +482,7 @@ pub struct Texture {
     pub height: i32,
     pub mipmaps: i32,
     pub format: i32,
+    pub layer: i32,
 }
 pub type Texture2D = Texture;
 pub type TextureCubemap = Texture;
@@ -495,6 +495,7 @@ impl Default for Texture {
             height: 0,
             mipmaps: 1,
             format: 0,
+            layer: 1,
         }
     }
 }
@@ -509,49 +510,38 @@ impl Texture {
         UnloadTexture(self);
     }
 
+    /// Read back layer 0 as a single 2D image.
     #[must_use]
     pub fn load_image_from_texture(&self) -> Image {
         unsafe { LoadImageFromTexture(*self) }
     }
 
+    /// Read back a selected 2D-array layer as a single 2D image.
+    /// Invalid layers return an empty image without calling GL.
+    #[must_use]
+    pub fn load_image_from_texture_layer(&self, layer: i32) -> Image {
+        unsafe { LoadImageFromTextureLayer(*self, layer) }
+    }
+
+    /// Update one complete base level for every layer of the texture.
+    /// The input is layer-contiguous: layer 0's base level, then layer 1's, etc.
     pub fn update_texture(&self, pixels: &[u8]) {
-        let required = GetPixelDataSize(self.width, self.height, self.format);
-        if required <= 0 || pixels.len() < required as usize {
-            warn!(
-                "TEXTURE: Update rejected: pixel buffer is too short or texture format is unsupported"
-            );
-            return;
-        }
         unsafe { UpdateTexture(*self, pixels) }
     }
 
+    /// Update one complete base level for a selected array layer.
+    pub fn update_texture_layer(&self, layer: i32, pixels: &[u8]) {
+        unsafe { UpdateTextureLayer(*self, layer, pixels) }
+    }
+
+    /// Update a rectangle in layer 0.
     pub fn update_texture_rec(&self, rec: Rectangle, pixels: &[u8]) {
-        if !rec.x.is_finite()
-            || !rec.y.is_finite()
-            || !rec.width.is_finite()
-            || !rec.height.is_finite()
-            || rec.x < 0.0
-            || rec.y < 0.0
-            || rec.width <= 0.0
-            || rec.height <= 0.0
-            || rec.x.fract() != 0.0
-            || rec.y.fract() != 0.0
-            || rec.width.fract() != 0.0
-            || rec.height.fract() != 0.0
-            || rec.x + rec.width > self.width as f32
-            || rec.y + rec.height > self.height as f32
-        {
-            warn!("TEXTURE: Update rejected: rectangle is outside texture bounds");
-            return;
-        }
-        let required = GetPixelDataSize(rec.width as i32, rec.height as i32, self.format);
-        if required <= 0 || pixels.len() < required as usize {
-            warn!(
-                "TEXTURE: Update rejected: pixel buffer is too short or texture format is unsupported"
-            );
-            return;
-        }
         unsafe { UpdateTextureRec(*self, rec, pixels) }
+    }
+
+    /// Update a rectangle in a selected array layer.
+    pub fn update_texture_rec_layer(&self, layer: i32, rec: Rectangle, pixels: &[u8]) {
+        unsafe { UpdateTextureRecLayer(*self, layer, rec, pixels) }
     }
 
     pub fn gen_texture_mipmaps(&mut self) {
@@ -666,18 +656,40 @@ pub trait RaylibTexture2D: AsRef<Texture2D> + AsMut<Texture2D> {
         self.as_ref().format
     }
 
-    /// Updates GPU texture with new data.
+    /// Updates GPU texture with layer-contiguous base-level data for all layers.
     #[inline]
     fn update_texture(&mut self, pixels: &[u8]) {
         self.as_ref().update_texture(pixels);
     }
 
-    /// Update GPU texture rectangle with new data
+    /// Update a layer-0 GPU texture rectangle with new data
     fn update_texture_rec(&mut self, rec: Rectangle, pixels: &[u8]) {
         self.as_ref().update_texture_rec(rec, pixels);
     }
 
-    /// Gets pixel data from GPU texture and returns an `Image`.
+    /// Number of 2D array layers (ordinary textures have one).
+    #[inline]
+    #[must_use]
+    fn layer(&self) -> i32 {
+        self.as_ref().layer
+    }
+
+    /// Update one complete base level for a selected array layer.
+    fn update_texture_layer(&mut self, layer: i32, pixels: &[u8]) {
+        self.as_ref().update_texture_layer(layer, pixels);
+    }
+
+    /// Update a rectangle in a selected array layer.
+    fn update_texture_rec_layer(&mut self, layer: i32, rec: Rectangle, pixels: &[u8]) {
+        self.as_ref().update_texture_rec_layer(layer, rec, pixels);
+    }
+
+    /// Read back a selected array layer as a single 2D image.
+    fn load_image_layer(&self, layer: i32) -> Image {
+        self.as_ref().load_image_from_texture_layer(layer)
+    }
+
+    /// Gets layer-0 pixel data from the GPU texture and returns an `Image`.
     /// Fairly sure this would never fail. If it does wrap in result.
     #[inline]
     #[must_use]

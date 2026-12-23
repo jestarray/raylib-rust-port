@@ -1,11 +1,11 @@
 #version 330
 
 // Input vertex attributes (from vertex shader)
-in vec2 fragTexCoord;
+in vec3 fragTexCoord;
 in vec4 fragColor;
 
 // Input uniform values
-uniform sampler2D texture0;
+uniform sampler2DArray texture0;
 uniform vec4 colDiffuse;
 
 // Output fragment color
@@ -30,7 +30,7 @@ void main()
     float boxLeft = 0.0;
     float boxTop = 0.0;
 
-    vec2 p = fragTexCoord;
+    vec3 p = fragTexCoord;
     p.x += cos((fragTexCoord.y - boxTop)*freqX/(pixelWidth*750.0) + (seconds*speedX))*ampX*pixelWidth;
     p.y += sin((fragTexCoord.x - boxLeft)*freqY*aspect/(pixelHeight*750.0) + (seconds*speedY))*ampY*pixelHeight;
 

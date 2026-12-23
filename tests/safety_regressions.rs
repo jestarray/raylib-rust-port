@@ -31,6 +31,7 @@ fn short_texture_updates_return_without_calling_gl() {
         height: 2,
         mipmaps: 1,
         format: PixelFormat::PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 as i32,
+        layer: 1,
     };
     texture.update_texture(&[0]);
     texture.update_texture_rec(Rectangle::new(0.0, 0.0, 1.0, 1.0), &[0]);
