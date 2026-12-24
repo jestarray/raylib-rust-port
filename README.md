@@ -32,6 +32,16 @@ image's mip chain is the same layout with one layer. The shared checked layout h
 (`src/texture_layout.rs`) owns mip sizes, byte offsets, layer/rectangle checks, and
 overflow rejection used by validation and pointer advancement.
 
+To allocate an array without uploading pixels, use
+`textures::load_texture_array_empty(width, height, format, mipmaps, layers)` or
+`Texture::gen_texture_array(...)`. Its initial contents are unspecified; populate it
+later with `Texture::update_texture_layer`, `Texture::update_texture_layer_from_image`
+(validated against the array's dimensions and format), `Texture::update_texture_rec_layer`,
+or `Texture::update_texture` for all base-level layers. Call `Texture::gen_texture_mipmaps`
+after populating the base level to fill the mip chain. The
+[texture_array_late_upload](rexamples/examples/texture_array_late_upload.rs) example
+allocates an empty array and uploads its layers over time.
+
 The third vertex texture coordinate is an unnormalized layer index: `(u, v, layer)`.
 `rlVertexBuffer.texcoords` is three `f32` per vertex and the built-in `vertexTexCoord`
 attribute is `vec3`. `rlTexCoord2f` explicitly selects layer 0; use `rlTexCoord3f` for

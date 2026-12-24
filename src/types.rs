@@ -586,6 +586,29 @@ impl Default for Texture {
 }
 
 impl Texture {
+    /// Allocate GPU storage for a 2D texture array without uploading pixel data.
+    ///
+    /// Every layer and mip level starts with unspecified contents. Populate the
+    /// array later with [`Self::update_texture_layer`] or
+    /// [`Self::update_texture_layer_from_image`] and call
+    /// [`Self::gen_texture_mipmaps`] after filling the base level if mipmaps are
+    /// needed. Unlike [`crate::textures::load_texture_array_from_images`], this
+    /// constructor never uploads image contents.
+    ///
+    /// Invalid dimensions, format, mipmap count, or layer count return an
+    /// invalid texture (id 0) before any GL call. A layer count above the
+    /// context's `MAX_ARRAY_TEXTURE_LAYERS` also produces an invalid texture.
+    #[must_use]
+    pub fn gen_texture_array(
+        width: i32,
+        height: i32,
+        format: PixelFormat,
+        mipmaps: i32,
+        layers: i32,
+    ) -> Texture {
+        LoadTextureArray(width, height, format as i32, mipmaps, layers)
+    }
+
     #[must_use]
     pub fn is_texture_valid(&self) -> bool {
         IsTextureValid(*self)
@@ -617,6 +640,15 @@ impl Texture {
     /// Update one complete base level for a selected array layer.
     pub fn update_texture_layer(&self, layer: i32, pixels: &[u8]) {
         unsafe { UpdateTextureLayer(*self, layer, pixels) }
+    }
+
+    /// Upload the base level of an image into one layer of this texture.
+    ///
+    /// The image must be valid and match this texture's width, height, and
+    /// pixel format. Other layers and mip levels are left untouched. Returns
+    /// false without calling GL if the layer or image does not match.
+    pub fn update_texture_layer_from_image(&self, layer: i32, image: &Image) -> bool {
+        UpdateTextureLayerFromImage(*self, layer, image)
     }
 
     /// Update a rectangle in layer 0.
@@ -762,6 +794,11 @@ pub trait RaylibTexture2D: AsRef<Texture2D> + AsMut<Texture2D> {
     /// Update one complete base level for a selected array layer.
     fn update_texture_layer(&mut self, layer: i32, pixels: &[u8]) {
         self.as_ref().update_texture_layer(layer, pixels);
+    }
+
+    /// Upload the base level of an image into one array layer after validation.
+    fn update_texture_layer_from_image(&mut self, layer: i32, image: &Image) -> bool {
+        self.as_ref().update_texture_layer_from_image(layer, image)
     }
 
     /// Update a rectangle in a selected array layer.

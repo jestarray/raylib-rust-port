@@ -356,6 +356,37 @@ pub fn LoadTextureFromImage(image: &Image) -> Texture {
     }
 }
 
+/// Allocate a 2D texture array without uploading pixel data.
+///
+/// Every layer and mip level is allocated with unspecified contents. Populate
+/// it later with [`UpdateTextureLayer`], [`UpdateTextureLayerFromImage`], or
+/// [`UpdateTextureRecLayer`]; [`UpdateTexture`] uploads the base level of all
+/// layers at once. [`GenTextureMipmaps`] can then fill the mip chain from the
+/// populated base level.
+///
+/// Returns an invalid texture (id 0) when the dimensions, format, mipmap count,
+/// or layer count cannot describe an array, or when the GPU context cannot
+/// create array textures. Invalid layouts are rejected before any GL call.
+pub fn LoadTextureArray(width: i32, height: i32, format: i32, mipmapCount: i32, layers: i32) -> Texture {
+    let Some(_layout) = texture_layout(width, height, format, mipmapCount, layers) else {
+        warn!("TEXTURE: Cannot allocate texture array with invalid dimensions, format, mip count, or layer count");
+        return Texture::default();
+    };
+
+    let id = unsafe {
+        rlLoadTextureArray(&[], width, height, format, mipmapCount, layers)
+    };
+
+    Texture {
+        id,
+        width,
+        height,
+        mipmaps: mipmapCount,
+        format,
+        layer: layers,
+    }
+}
+
 /// Build a 2D texture array from one single-layer image per array layer.
 ///
 /// Every image must be valid, have the same dimensions, pixel format, and
@@ -528,6 +559,37 @@ pub unsafe fn UpdateTextureLayer(texture: Texture2D, layer: i32, pixels: &[u8])
         texture.format,
         pixels.as_ptr() as *const c_void,
     );
+}
+
+/// Upload the base level of an image into one layer of a 2D array texture.
+///
+/// The image must be valid and match the texture's width, height, and pixel
+/// format. Mip levels beyond the base level are not uploaded; call
+/// [`GenTextureMipmaps`] after populating the layers if the texture uses
+/// mipmaps. Other layers are left untouched.
+///
+/// Returns false without calling GL when the texture, layer, or image does
+/// not match.
+pub fn UpdateTextureLayerFromImage(texture: Texture2D, layer: i32, image: &Image) -> bool {
+    if texture.id == 0 { return false; }
+    let Some(layout) = texture_layout(texture.width, texture.height, texture.format, 1, texture.layer) else {
+        warn!("TEXTURE: Layer image update rejected: invalid texture dimensions, format, or layer count");
+        return false;
+    };
+    if layer < 0 || layer >= texture.layer {
+        warn!("TEXTURE: Layer image update rejected: layer {} is outside 0..{}", layer, texture.layer);
+        return false;
+    }
+    if !IsImageValid(image) || image.width != texture.width || image.height != texture.height ||
+        image.format != texture.format
+    {
+        warn!("TEXTURE: Layer image update rejected: image must be valid and match the texture dimensions and format");
+        return false;
+    }
+    let Some(required) = layout.mip_size(0) else { return false; };
+    if image.data.len() < required { return false; }
+    unsafe { UpdateTextureLayer(texture, layer, &image.data); }
+    true
 }
 
 // Update GPU texture rectangle with new data; compatibility entry point for layer 0.
@@ -1255,5 +1317,31 @@ mod texture_array_constructor_tests {
         assert_eq!(LoadTextureArrayFromImages(&[valid.clone(), short]).id, 0);
         assert_eq!(LoadTextureArrayFromImages(&[valid.clone(), wrong_format]).id, 0);
         assert_eq!(LoadTextureArrayFromImages(&[valid.clone(), wrong_mips]).id, 0);
+    }
+
+    #[test]
+    fn empty_array_allocation_validates_layout_without_gl() {
+        let rgba = PIXELFORMAT_UNCOMPRESSED_R8G8B8A8 as i32;
+        for (width, height, format, mipmaps, layers) in [
+            (0, 4, rgba, 1, 2),
+            (4, -1, rgba, 1, 2),
+            (4, 4, 0, 1, 2),
+            (4, 4, 999, 1, 2),
+            (4, 4, rgba, 0, 2),
+            (4, 4, rgba, 4, 2),
+            (4, 4, rgba, 1, 0),
+            (4, 4, rgba, 1, -1),
+        ] {
+            assert_eq!(
+                LoadTextureArray(width, height, format, mipmaps, layers).id,
+                0,
+                "{width}x{height} format {format}, {mipmaps} mips, {layers} layers"
+            );
+        }
+
+        // A valid layout without a GL context returns an invalid texture.
+        let texture = LoadTextureArray(4, 4, rgba, 2, 3);
+        assert_eq!(texture.id, 0);
+        assert_eq!((texture.width, texture.height, texture.mipmaps, texture.layer), (4, 4, 2, 3));
     }
 }

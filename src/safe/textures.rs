@@ -56,6 +56,27 @@ pub fn load_texture_array_from_images(images: &[Image]) -> Texture {
     LoadTextureArrayFromImages(images)
 }
 
+/// Allocate a 2D texture array without uploading pixel data.
+///
+/// Every layer and mip level starts with unspecified contents. Upload each
+/// layer later with [`Texture::update_texture_layer`] or
+/// [`Texture::update_texture_layer_from_image`], or all base-level layers at
+/// once with [`Texture::update_texture`]. Call [`Texture::gen_texture_mipmaps`]
+/// after populating the base level to fill the remaining mip levels.
+///
+/// Invalid dimensions, format, mipmap count, or layer count return an invalid
+/// texture before any GL call. Layouts larger than the active context's
+/// `MAX_ARRAY_TEXTURE_LAYERS` also return an invalid texture.
+pub fn load_texture_array_empty(
+    width: i32,
+    height: i32,
+    format: PixelFormat,
+    mipmaps: i32,
+    layers: i32,
+) -> Texture {
+    LoadTextureArray(width, height, format as i32, mipmaps, layers)
+}
+
 /// Load matching images as slices of one texture. An unreadable path or invalid image
 /// returns an invalid texture. Requires desktop OpenGL 3.3+ or OpenGL ES3.
 pub fn load_texture_array<P: AsRef<Path>>(paths: &[P]) -> Texture {
