@@ -104,44 +104,67 @@ impl Color {
     #[must_use]
     pub fn from_hsv(hue: f32, saturation: f32, value: f32) -> Self {
         // Red component
-        let mut red = value*(1.0f32 - saturation);
+        let mut red = value * (1.0f32 - saturation);
         // Green component
-        let mut green = value*(1.0f32 - saturation);
+        let mut green = value * (1.0f32 - saturation);
         // Blue component
-        let mut blue = value*(1.0f32 - saturation);
+        let mut blue = value * (1.0f32 - saturation);
 
-        if saturation == 0.0f32
-        {
+        if saturation == 0.0f32 {
             // Achromatic (gray)
             return Self {
-                r: (red*255.0f32) as u8,
-                g: (green*255.0f32) as u8,
-                b: (blue*255.0f32) as u8,
+                r: (red * 255.0f32) as u8,
+                g: (green * 255.0f32) as u8,
+                b: (blue * 255.0f32) as u8,
                 a: 255,
             };
         }
 
-        let hue = hue/60.0f32;
+        let hue = hue / 60.0f32;
         let i = hue.floor() as i32;
         let f = hue - i as f32;
-        let p = value*(1.0f32 - saturation);
-        let q = value*(1.0f32 - saturation*f);
-        let t = value*(1.0f32 - saturation*(1.0f32 - f));
+        let p = value * (1.0f32 - saturation);
+        let q = value * (1.0f32 - saturation * f);
+        let t = value * (1.0f32 - saturation * (1.0f32 - f));
 
         match i {
-            0 => { red = value; green = t; blue = p; }
-            1 => { red = q; green = value; blue = p; }
-            2 => { red = p; green = value; blue = t; }
-            3 => { red = p; green = q; blue = value; }
-            4 => { red = t; green = p; blue = value; }
-            5 => { red = value; green = p; blue = q; }
+            0 => {
+                red = value;
+                green = t;
+                blue = p;
+            }
+            1 => {
+                red = q;
+                green = value;
+                blue = p;
+            }
+            2 => {
+                red = p;
+                green = value;
+                blue = t;
+            }
+            3 => {
+                red = p;
+                green = q;
+                blue = value;
+            }
+            4 => {
+                red = t;
+                green = p;
+                blue = value;
+            }
+            5 => {
+                red = value;
+                green = p;
+                blue = q;
+            }
             _ => {}
         }
 
         Self {
-            r: (red*255.0f32) as u8,
-            g: (green*255.0f32) as u8,
-            b: (blue*255.0f32) as u8,
+            r: (red * 255.0f32) as u8,
+            g: (green * 255.0f32) as u8,
+            b: (blue * 255.0f32) as u8,
             a: 255,
         }
     }
@@ -149,7 +172,7 @@ impl Color {
     #[must_use]
     pub fn lerp(self, other: Self, factor: f32) -> Self {
         fn lerp_channel(start: u8, end: u8, factor: f32) -> u8 {
-            (start as f32 + (end as i32 - start as i32) as f32*factor) as u8
+            (start as f32 + (end as i32 - start as i32) as f32 * factor) as u8
         }
 
         Self {
@@ -536,12 +559,14 @@ impl Image {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(C)]
+/// Texture Array
 pub struct Texture {
     pub id: u32,
     pub width: i32,
     pub height: i32,
     pub mipmaps: i32,
     pub format: i32,
+    /// count of how many layers this texture has
     pub layer: i32,
 }
 pub type Texture2D = Texture;

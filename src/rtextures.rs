@@ -370,11 +370,7 @@ pub fn LoadTextureArrayFromImages(images: &[Image]) -> Texture {
         warn!("TEXTURE: Cannot load a texture array from no images");
         return invalid;
     }
-
-    let Ok(layerCount) = i32::try_from(images.len()) else {
-        warn!("TEXTURE: Texture array layer count does not fit in i32");
-        return invalid;
-    };
+    let layerCount = images.len() as i32;
     let first = &images[0];
     let Some(layout) = texture_layout(first.width, first.height, first.format, first.mipmaps, layerCount) else {
         warn!("TEXTURE: Texture array images have invalid dimensions, format, mip state, or layer count");
@@ -889,11 +885,6 @@ pub fn DrawTextureArrayPro(
     rotation: f32,
     tint: Color,
 ) {
-    // Reject bad layers before adding any vertices or touching batch state.
-    if layer < 0 || layer >= texture.layer {
-        warn!("TEXTURE: DrawTextureArrayPro() layer {} is outside 0..{}", layer, texture.layer);
-        return;
-    }
     if texture.id == 0 {
         return;
     }
